@@ -6,6 +6,7 @@ import type {
   BatchExportSummary,
   BatchZipLayout,
   BkPreviewCell,
+  BkSummaryMetrics,
   BkTemplateMeta,
   ColumnMappingItem,
   ConfirmedDiscrepancyRule,
@@ -15,6 +16,8 @@ import type {
   ExportAuditReport,
   ExportErrorCell,
   FeeColumnTotal,
+  OverviewCustomerRevenueItem,
+  OverviewRawAnalyticsSession,
   RawCustomerGroup,
   SelfTestMismatch,
   SelfTestResult,
@@ -784,6 +787,15 @@ export async function runStatementCalculation(params: {
       bkPreviewRows.push(rowCells);
     }
 
+    // Extract small summary box from full BK sheet using exact labels (Tổng Đơn, Cước, VAT, Tổng Cước)
+    const bkSummary = extractBkSummaryMetrics(
+      bkWs,
+      bkFormulas,
+      engine,
+      profile.bkSheetName,
+      date1904
+    );
+
     const unsupportedFormulaWarnings: string[] = [];
     for (const fc of profile.formulaColumns) {
       if (fc.unsupportedFunctions.length > 0) {
@@ -828,6 +840,7 @@ export async function runStatementCalculation(params: {
       relatedErrorLogs,
       bkPreviewRows,
       bkColCount,
+      bkSummary,
     };
 
     return {
@@ -1157,6 +1170,7 @@ export async function runBatchStatementExport(params: {
   year: string;
   zipLayout: BatchZipLayout;
   errorLogs: ErrorLogEntry[];
+  zipFileNameOverride?: string;
   onProgress?: (progress: BatchExportProgress) => void;
 }): Promise<{
   zipBuffer: Uint8Array;
@@ -1173,6 +1187,7 @@ export async function runBatchStatementExport(params: {
     year,
     zipLayout,
     errorLogs,
+    zipFileNameOverride,
     onProgress,
   } = params;
 
@@ -1306,7 +1321,8 @@ export async function runBatchStatementExport(params: {
     compressionOptions: { level: 6 },
   });
 
-  const zipFileName = `BangKe_TatCaKhach_Thang_${month}_Nam_${year}.zip`;
+  const zipFileName =
+    zipFileNameOverride?.trim() || `BangKe_TatCaKhach_Thang_${month}_Nam_${year}.zip`;
 
   return {
     zipBuffer,
@@ -1320,6 +1336,454 @@ export async function runBatchStatementExport(params: {
       zeroRowProfiles,
       unlearnedCustomers,
     },
+  };
+}
+
+export async function exportUnlearnedRawFiles(params: {
+  rawBuffer: ArrayBuffer;
+  rawFileName?: string;
+  rawSheetName: string;
+  headerRow: number;
+  selectedCustomers: RawCustomerGroup[];
+}): Promise<{
+  buffer: Uint8Array;
+  fileName: string;
+  isZip: boolean;
+}> {
+  const { rawBuffer, rawFileName, rawSheetName, headerRow, selectedCustomers } = params;
+  if (selectedCustomers.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 khách hàng chưa học để tải dữ liệu raw.');
+  }
+
+  const sheetData = await loadFullRawSheetData(rawBuffer, rawSheetName, rawFileName ?? '');
+  const headerArr = sheetData.rows[Math.max(0, headerRow - 1)] ?? [];
+  const safeSheetName =
+    rawSheetName.replace(/[\\/?*[\]:]/g, '_').trim().slice(0, 31) || 'DATA BI';
+
+  const buildCustomerWorkbookBuffer = async (customer: RawCustomerGroup): Promise<Uint8Array> => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(safeSheetName);
+
+    let maxCols = headerArr.length;
+    for (const r of customer.rowIndices) {
+      const rowArr = sheetData.rows[r - 1];
+      if (rowArr && rowArr.length > maxCols) maxCols = rowArr.length;
+    }
+
+    const headerValues: ExcelJS.CellValue[] = new Array(maxCols);
+    for (let c = 0; c < maxCols; c++) {
+      headerValues[c] = rawPrimitiveToExcelValue(headerArr[c]);
+    }
+    const hdrRow = ws.addRow(headerValues);
+    hdrRow.font = { bold: true };
+
+    for (const r of customer.rowIndices) {
+      const rowArr = sheetData.rows[r - 1];
+      if (!rowArr) continue;
+      const values: ExcelJS.CellValue[] = new Array(maxCols);
+      for (let c = 0; c < maxCols; c++) {
+        values[c] = rawPrimitiveToExcelValue(rowArr[c]);
+      }
+      ws.addRow(values);
+    }
+
+    const arrayBuf = await wb.xlsx.writeBuffer();
+    return new Uint8Array(arrayBuf);
+  };
+
+  if (selectedCustomers.length === 1) {
+    const c = selectedCustomers[0];
+    const buffer = await buildCustomerWorkbookBuffer(c);
+    const prefix = sanitizeFilenameSegment(`${c.mkh} - ${c.customerName}`);
+    return {
+      buffer,
+      fileName: `${prefix}_Raw.xlsx`,
+      isZip: false,
+    };
+  }
+
+  const zip = new JSZip();
+  const usedNames = new Set<string>();
+  for (let i = 0; i < selectedCustomers.length; i++) {
+    const c = selectedCustomers[i];
+    const buf = await buildCustomerWorkbookBuffer(c);
+    const prefix = sanitizeFilenameSegment(`${c.mkh} - ${c.customerName}`);
+    let candidate = `${prefix}_Raw.xlsx`;
+    if (usedNames.has(candidate)) {
+      let suffix = 2;
+      while (usedNames.has(`${prefix}_Raw_${suffix}.xlsx`)) suffix++;
+      candidate = `${prefix}_Raw_${suffix}.xlsx`;
+    }
+    usedNames.add(candidate);
+    zip.file(candidate, buf);
+    if (i % 5 === 4) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  const zipBuf = await zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+
+  return {
+    buffer: zipBuf,
+    fileName: `Raw_KhachChuaHoc_${selectedCustomers.length}khach.zip`,
+    isZip: true,
+  };
+}
+
+type BkSummaryFieldKey = 'totalOrders' | 'freightFee' | 'vatFee' | 'totalFreight';
+
+const EXACT_BK_SUMMARY_LABEL_MAP: Record<
+  string,
+  { field: BkSummaryFieldKey; displayLabel: string }
+> = {
+  'tổng đơn': { field: 'totalOrders', displayLabel: 'Tổng Đơn' },
+  'cước': { field: 'freightFee', displayLabel: 'Cước' },
+  vat: { field: 'vatFee', displayLabel: 'VAT' },
+  'tổng cước': { field: 'totalFreight', displayLabel: 'Tổng Cước' },
+};
+
+function normalizeBkSummaryLabel(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[:：]+$/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function parseNumericSummaryValue(val: string | number | boolean | null): number | null {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (typeof val === 'string') {
+    const t = val.trim();
+    if (!t || isExcelErrorValue(t)) return null;
+    const cleaned = t.replace(/\s+/g, '').replace(/(?:đ|vnd|vnđ)$/i, '');
+    if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+      const n = Number(cleaned.replace(/,/g, ''));
+      return Number.isFinite(n) ? n : null;
+    }
+    if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+      const n = Number(cleaned.replace(/\./g, '').replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    }
+    if (/^-?\d+([.,]\d+)?$/.test(cleaned)) {
+      const n = Number(cleaned.replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    }
+  }
+  return null;
+}
+
+function extractBkSummaryMetrics(
+  bkWs: ExcelJS.Worksheet,
+  bkFormulas: Map<string, string>,
+  engine: ReturnType<typeof createEvaluatedEngine>,
+  bkSheetName: string,
+  date1904: boolean
+): BkSummaryMetrics {
+  interface CandidateMatch {
+    field: BkSummaryFieldKey;
+    displayLabel: string;
+    row: number;
+    labelCol: number;
+    valueCol: number;
+    value: number;
+  }
+
+  const totalRows = Math.max(bkWs.rowCount || 1, 1);
+  const totalCols = Math.max(bkWs.columnCount || 1, 50);
+  const candidates: CandidateMatch[] = [];
+
+  for (let r = 1; r <= totalRows; r++) {
+    const row = bkWs.getRow(r);
+    const rowColLimit = Math.max(totalCols, row.cellCount || 0);
+    for (let c = 1; c <= rowColLimit; c++) {
+      const cell = row.getCell(c);
+      if (cell.isMerged && cell.master && cell.master.address !== cell.address) {
+        continue;
+      }
+
+      const rawVal = bkFormulas.has(`${r}:${c}`)
+        ? engine.getCellValue(bkSheetName, r, c)
+        : extractPrimitiveValue(cell.value, date1904);
+
+      if (typeof rawVal !== 'string') continue;
+      const normalized = normalizeBkSummaryLabel(rawVal);
+      const spec = EXACT_BK_SUMMARY_LABEL_MAP[normalized];
+      if (!spec) continue;
+
+      const labelMasterAddr = cell.master?.address ?? cell.address;
+      const scanEnd = Math.min(rowColLimit + 6, c + 6);
+
+      for (let cc = c + 1; cc <= scanEnd; cc++) {
+        const rightCell = row.getCell(cc);
+        if (rightCell.isMerged && rightCell.master?.address === labelMasterAddr) {
+          continue;
+        }
+
+        const rightVal = bkFormulas.has(`${r}:${cc}`)
+          ? engine.getCellValue(bkSheetName, r, cc)
+          : extractPrimitiveValue(rightCell.value, date1904);
+
+        if (rightVal === null || rightVal === '') {
+          continue;
+        }
+
+        const num = parseNumericSummaryValue(rightVal);
+        if (num !== null) {
+          candidates.push({
+            field: spec.field,
+            displayLabel: spec.displayLabel,
+            row: r,
+            labelCol: c,
+            valueCol: cc,
+            value: num,
+          });
+        }
+        // Stop at the first non-empty right cell whether numeric or non-numeric
+        break;
+      }
+    }
+  }
+
+  // Score each candidate by how many distinct summary fields appear in the same vertical box
+  const scored = candidates.map((cand) => {
+    const distinctNearby = new Set<BkSummaryFieldKey>();
+    for (const other of candidates) {
+      if (
+        Math.abs(other.row - cand.row) <= 8 &&
+        Math.abs(other.valueCol - cand.valueCol) <= 2 &&
+        Math.abs(other.labelCol - cand.labelCol) <= 2
+      ) {
+        distinctNearby.add(other.field);
+      }
+    }
+    return { cand, clusterScore: distinctNearby.size };
+  });
+
+  const pickBest = (field: BkSummaryFieldKey): CandidateMatch | null => {
+    const matches = scored.filter((s) => s.cand.field === field);
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => {
+      if (b.clusterScore !== a.clusterScore) return b.clusterScore - a.clusterScore;
+      return b.cand.row - a.cand.row;
+    });
+    return matches[0].cand;
+  };
+
+  const totalOrdersMatch = pickBest('totalOrders');
+  const freightFeeMatch = pickBest('freightFee');
+  const vatFeeMatch = pickBest('vatFee');
+  const totalFreightMatch = pickBest('totalFreight');
+
+  const matchedLabels: string[] = [];
+  if (totalOrdersMatch) matchedLabels.push(totalOrdersMatch.displayLabel);
+  if (freightFeeMatch) matchedLabels.push(freightFeeMatch.displayLabel);
+  if (vatFeeMatch) matchedLabels.push(vatFeeMatch.displayLabel);
+  if (totalFreightMatch) matchedLabels.push(totalFreightMatch.displayLabel);
+
+  return {
+    totalOrders: totalOrdersMatch ? totalOrdersMatch.value : null,
+    freightFee: freightFeeMatch ? freightFeeMatch.value : null,
+    vatFee: vatFeeMatch ? vatFeeMatch.value : null,
+    totalFreight: totalFreightMatch ? totalFreightMatch.value : null,
+    matchedLabels,
+  };
+}
+
+function isNonFeeAuxiliaryHeader(header: string): boolean {
+  const lower = header.trim().toLowerCase();
+  if (!lower) return true;
+  if (
+    /(đơn\s*giá|trọng\s*lượng|khối\s*lượng|quy\s*đổi|tỷ\s*lệ|hệ\s*số|số\s*kiện|khoảng\s*cách|số\s*km|ghi\s*chú|trạng\s*thái|bưu\s*cục|tuyến|vùng|khu\s*vực|mã\s*đơn|mã\s*vùng|ngày\s*gửi|ngày\s*giao|^stt$)/i.test(
+      lower
+    ) &&
+    !/(cước|phí|tiền|doanh\s*thu|vat|thuế|tổng)/i.test(lower)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isSummaryTotalHeader(header: string): boolean {
+  const lower = header.trim().toLowerCase();
+  return /^(tổng|total|tạm\s*tính|thành\s*tiền|doanh\s*thu)/i.test(lower) ||
+    /tổng\s*(cước|tiền|thanh\s*toán|cộng|doanh\s*thu|phí)/i.test(lower);
+}
+
+export function classifyCustomerFeeColumns(feeTotals: FeeColumnTotal[]): {
+  revenueCol: FeeColumnTotal | null;
+  componentFees: FeeColumnTotal[];
+  componentFeeTotal: number;
+} {
+  const monetaryCandidates = feeTotals.filter(
+    (ft) => !isNonFeeAuxiliaryHeader(ft.headerName) && (ft.numericSum !== 0 || ft.validCount > 0)
+  );
+  const pool = monetaryCandidates.length > 0 ? monetaryCandidates : feeTotals;
+
+  let revenueCol: FeeColumnTotal | null = null;
+  for (let i = pool.length - 1; i >= 0; i--) {
+    if (isSummaryTotalHeader(pool[i].headerName)) {
+      revenueCol = pool[i];
+      break;
+    }
+  }
+  if (!revenueCol && pool.length > 0) {
+    revenueCol = pool[pool.length - 1];
+  }
+
+  const subFees = pool.filter(
+    (ft) =>
+      ft.colIndex !== revenueCol?.colIndex &&
+      !isSummaryTotalHeader(ft.headerName) &&
+      ft.numericSum !== 0
+  );
+
+  const componentFees =
+    subFees.length > 0
+      ? subFees
+      : revenueCol && revenueCol.numericSum !== 0
+      ? [revenueCol]
+      : [];
+
+  const componentFeeTotal = componentFees.reduce((acc, f) => acc + f.numericSum, 0);
+
+  return { revenueCol, componentFees, componentFeeTotal };
+}
+
+export async function runOverviewRevenueAnalysis(params: {
+  profiles: CustomerProfile[];
+  rawCustomers: RawCustomerGroup[];
+  rawHeaders: string[];
+  rawBuffer: ArrayBuffer;
+  rawFileName?: string;
+  rawSheetName: string;
+  errorLogs: ErrorLogEntry[];
+  onProgress?: (progress: BatchExportProgress) => void;
+}): Promise<OverviewRawAnalyticsSession> {
+  const {
+    profiles,
+    rawCustomers,
+    rawHeaders,
+    rawBuffer,
+    rawFileName,
+    rawSheetName,
+    errorLogs,
+    onProgress,
+  } = params;
+
+  const { matchedPairs, unlearnedCustomers } = computeBatchCoverage(profiles, rawCustomers);
+  await loadFullRawSheetData(rawBuffer, rawSheetName, rawFileName ?? '');
+
+  const customerItems: OverviewCustomerRevenueItem[] = [];
+  const totalRawRows = rawCustomers.reduce((acc, c) => acc + c.rowCount, 0);
+
+  for (let i = 0; i < matchedPairs.length; i++) {
+    const { profile, rawCustomer } = matchedPairs[i];
+    if (onProgress) {
+      onProgress({
+        current: i + 1,
+        total: matchedPairs.length,
+        mkh: profile.mkh,
+        customerName: profile.customerName,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 0));
+
+    const differingRawNames = rawCustomer.allNamesFound.filter(
+      (n) => n.trim().toLowerCase() !== profile.customerName.trim().toLowerCase()
+    );
+    const hasNameMismatch = differingRawNames.length > 0;
+
+    const { items: mappingItems } = buildColumnMapping(profile.rawHeaders, rawHeaders);
+    const missingMappingCount = mappingItems.filter(
+      (item) => item.status === 'missing' && item.learnedHeader.trim() !== ''
+    ).length;
+
+    try {
+      const { auditReport } = await runStatementCalculation({
+        profile,
+        rawBuffer,
+        rawFileName,
+        rawSheetName,
+        rawRowIndices: rawCustomer.rowIndices,
+        columnMapping: mappingItems,
+        month: '01',
+        year: String(new Date().getFullYear()),
+        errorLogs,
+      });
+
+      const { componentFees, componentFeeTotal } = classifyCustomerFeeColumns(
+        auditReport.feeTotals
+      );
+      const bkSummary = auditReport.bkSummary;
+      const bkTotalOrders = bkSummary?.totalOrders ?? null;
+      const bkFreightFee = bkSummary?.freightFee ?? null;
+      const bkVatFee = bkSummary?.vatFee ?? null;
+      const bkTotalFreight = bkSummary?.totalFreight ?? null;
+      const bkMatchedLabels = bkSummary?.matchedLabels ?? [];
+
+      customerItems.push({
+        mkh: profile.mkh,
+        customerName: profile.customerName,
+        rowCount: rawCustomer.rowCount,
+        revenue: bkTotalFreight ?? 0,
+        revenueColHeader:
+          bkTotalFreight !== null
+            ? 'Tổng Cước (BK)'
+            : 'Chưa thấy nhãn Tổng Cước (BK)',
+        bkTotalOrders,
+        bkFreightFee,
+        bkVatFee,
+        bkTotalFreight,
+        bkMatchedLabels,
+        componentFeeTotal,
+        feeTotals: auditReport.feeTotals,
+        componentFees,
+        errorCellCount: auditReport.errorCells.length,
+        missingMappingCount,
+        hasNameMismatch,
+        fatalError: null,
+      });
+    } catch (err) {
+      customerItems.push({
+        mkh: profile.mkh,
+        customerName: profile.customerName,
+        rowCount: rawCustomer.rowCount,
+        revenue: 0,
+        revenueColHeader: '—',
+        bkTotalOrders: null,
+        bkFreightFee: null,
+        bkVatFee: null,
+        bkTotalFreight: null,
+        bkMatchedLabels: [],
+        componentFeeTotal: 0,
+        feeTotals: [],
+        componentFees: [],
+        errorCellCount: 0,
+        missingMappingCount,
+        hasNameMismatch,
+        fatalError: err instanceof Error ? err.message : 'Lỗi tính công thức từ raw.',
+      });
+    }
+  }
+
+  customerItems.sort((a, b) => b.revenue - a.revenue);
+
+  return {
+    fileName: rawFileName || 'Raw Data',
+    sheetName: rawSheetName,
+    computedAt: new Date().toISOString(),
+    totalRawCustomers: rawCustomers.length,
+    totalRawRows,
+    matchedCustomersCount: matchedPairs.length,
+    unlearnedCustomersCount: unlearnedCustomers.length,
+    customerItems,
   };
 }
 

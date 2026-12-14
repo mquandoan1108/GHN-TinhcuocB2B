@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  BookOpen,
   CheckCircle2,
   Download,
   FileSpreadsheet,
@@ -11,6 +13,9 @@ import {
 } from 'lucide-react';
 import type ExcelJS from 'exceljs';
 import type {
+  BatchExportProgress,
+  BatchExportSummary,
+  BatchZipLayout,
   ColumnMappingItem,
   CustomerProfile,
   ErrorLogEntry,
@@ -20,9 +25,11 @@ import type {
 } from '../types/domain';
 import {
   buildColumnMapping,
+  exportUnlearnedRawFiles,
   extractRawCustomers,
   generateOutputBuffers,
   inspectRawWorkbook,
+  runBatchStatementExport,
   runStatementCalculation,
   type RawWorkbookPreview,
 } from '../engine/excelExport';
@@ -35,7 +42,7 @@ import {
 import { downloadUint8ArrayAsFile, formatViDateTime } from '../utils/download';
 import { saveErrorLogsBatchCloud as saveErrorLogsBatch } from '../storage/cloudStorage';
 import { clearRawSheetCache } from '../engine/rawWorkbookLoader';
-import { BatchExportSection } from './BatchExportSection';
+import { BatchExportSection, BatchResultCard } from './BatchExportSection';
 
 interface ExportStatementViewProps {
   profiles: CustomerProfile[];
@@ -85,19 +92,21 @@ export function ExportStatementView({
   const [rawExtractWarnings, setRawExtractWarnings] = useState<string[]>([]);
   const [exportMode, setExportMode] = useState<'single' | 'batch'>('single');
   const [customerSearch, setCustomerSearch] = useState('');
-  const [selectedMkh, setSelectedMkh] = useState<string>('');
+  const [selectedUnlearnedMkhs, setSelectedUnlearnedMkhs] = useState<Set<string>>(new Set());
+  const [selectedLearnedMkhs, setSelectedLearnedMkhs] = useState<Set<string>>(new Set());
+  const [extractingUnlearned, setExtractingUnlearned] = useState(false);
 
   // Month and Year MUST start empty — never inferred automatically
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [selectedYear, setSelectedYear] = useState<string>('');
 
-  // Confirmation gates
+  // Confirmation gates (single learned customer)
   const [confirmedNameMismatch, setConfirmedNameMismatch] = useState(false);
   const [mappingItems, setMappingItems] = useState<ColumnMappingItem[] | null>(null);
   const [hasHeaderMismatch, setHasHeaderMismatch] = useState(false);
   const [confirmedHeaderMapping, setConfirmedHeaderMapping] = useState(false);
 
-  // Calculation & Export result
+  // Calculation & Export result (single learned customer)
   const [calculatedWb, setCalculatedWb] = useState<ExcelJS.Workbook | null>(null);
   const [auditReport, setAuditReport] = useState<ExportAuditReport | null>(null);
   const [confirmedAuditErrors, setConfirmedAuditErrors] = useState(false);
@@ -107,6 +116,13 @@ export function ExportStatementView({
     type: 'ok' | 'err';
     text: string;
   } | null>(null);
+
+  // Multi-select ZIP export state (>= 2 learned customers)
+  const [multiZipLayout, setMultiZipLayout] = useState<BatchZipLayout>('by_customer');
+  const [multiZipRunning, setMultiZipRunning] = useState(false);
+  const [multiZipProgress, setMultiZipProgress] = useState<BatchExportProgress | null>(null);
+  const [multiZipBuffer, setMultiZipBuffer] = useState<Uint8Array | null>(null);
+  const [multiZipSummary, setMultiZipSummary] = useState<BatchExportSummary | null>(null);
 
   const [fileNameA, setFileNameA] = useState('');
   const [fileNameB, setFileNameB] = useState('');
@@ -130,7 +146,8 @@ export function ExportStatementView({
     setRawExtractWarnings([]);
     setExportMode('single');
     setCustomerSearch('');
-    setSelectedMkh('');
+    setSelectedUnlearnedMkhs(new Set());
+    setSelectedLearnedMkhs(new Set());
     setSelectedMonth('');
     setSelectedYear('');
     setConfirmedNameMismatch(false);
@@ -140,6 +157,11 @@ export function ExportStatementView({
     setCalculatedWb(null);
     setAuditReport(null);
     setConfirmedAuditErrors(false);
+    setSelectedErrorIndices(new Set());
+    setAuditBatchSaveMsg(null);
+    setMultiZipBuffer(null);
+    setMultiZipSummary(null);
+    setMultiZipProgress(null);
     setFileNameA('');
     setFileNameB('');
     setErrorMsg(null);
@@ -185,10 +207,13 @@ export function ExportStatementView({
     setHeaderRow(safeH);
     setDataStartRow(safeS);
     setRawCustomers(null);
-    setSelectedMkh('');
+    setSelectedUnlearnedMkhs(new Set());
+    setSelectedLearnedMkhs(new Set());
     setMappingItems(null);
     setCalculatedWb(null);
     setAuditReport(null);
+    setMultiZipBuffer(null);
+    setMultiZipSummary(null);
 
     try {
       const prev = await inspectRawWorkbook(
@@ -249,9 +274,15 @@ export function ExportStatementView({
       }
       setRawCustomers(res.customers);
       setRawExtractWarnings(warns);
-      setSelectedMkh('');
+      setSelectedUnlearnedMkhs(new Set());
+      setSelectedLearnedMkhs(new Set());
+      setMappingItems(null);
+      setHasHeaderMismatch(false);
+      setConfirmedHeaderMapping(false);
       setCalculatedWb(null);
       setAuditReport(null);
+      setMultiZipBuffer(null);
+      setMultiZipSummary(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể trích xuất danh sách khách hàng.');
     } finally {
@@ -259,31 +290,102 @@ export function ExportStatementView({
     }
   }
 
-  const filteredCustomers = useMemo(() => {
-    if (!rawCustomers) return [];
+  const profileByMkh = useMemo(() => {
+    const map = new Map<string, CustomerProfile>();
+    for (const p of profiles) {
+      const key = p.mkh.trim().toLowerCase();
+      if (key && !map.has(key)) {
+        map.set(key, p);
+      }
+    }
+    return map;
+  }, [profiles]);
+
+  const rawHeaders = useMemo(
+    () =>
+      rawPreview
+        ? rawPreview.headerCandidates.map((h) =>
+            h.headerName.startsWith('(Cột ') ? '' : h.headerName
+          )
+        : [],
+    [rawPreview]
+  );
+
+  const { allUnlearnedCustomers, allLearnedCustomers } = useMemo(() => {
+    if (!rawCustomers) {
+      return {
+        allUnlearnedCustomers: [] as RawCustomerGroup[],
+        allLearnedCustomers: [] as RawCustomerGroup[],
+      };
+    }
+    const unlearned: RawCustomerGroup[] = [];
+    const learned: RawCustomerGroup[] = [];
+    for (const c of rawCustomers) {
+      if (profileByMkh.has(c.mkh.trim().toLowerCase())) {
+        learned.push(c);
+      } else {
+        unlearned.push(c);
+      }
+    }
+    return { allUnlearnedCustomers: unlearned, allLearnedCustomers: learned };
+  }, [rawCustomers, profileByMkh]);
+
+  const filteredUnlearnedCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
-    if (!q) return rawCustomers;
-    return rawCustomers.filter(
+    if (!q) return allUnlearnedCustomers;
+    return allUnlearnedCustomers.filter(
       (c) =>
         c.mkh.toLowerCase().includes(q) ||
         c.customerName.toLowerCase().includes(q) ||
         c.allNamesFound.some((n) => n.toLowerCase().includes(q))
     );
-  }, [rawCustomers, customerSearch]);
+  }, [allUnlearnedCustomers, customerSearch]);
+
+  const filteredLearnedCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return allLearnedCustomers;
+    return allLearnedCustomers.filter(
+      (c) =>
+        c.mkh.toLowerCase().includes(q) ||
+        c.customerName.toLowerCase().includes(q) ||
+        c.allNamesFound.some((n) => n.toLowerCase().includes(q))
+    );
+  }, [allLearnedCustomers, customerSearch]);
+
+  const selectedUnlearnedList = useMemo(
+    () => allUnlearnedCustomers.filter((c) => selectedUnlearnedMkhs.has(c.mkh)),
+    [allUnlearnedCustomers, selectedUnlearnedMkhs]
+  );
+
+  const selectedLearnedList = useMemo(
+    () => allLearnedCustomers.filter((c) => selectedLearnedMkhs.has(c.mkh)),
+    [allLearnedCustomers, selectedLearnedMkhs]
+  );
+
+  const selectedLearnedTotalRows = useMemo(
+    () => selectedLearnedList.reduce((acc, c) => acc + c.rowCount, 0),
+    [selectedLearnedList]
+  );
+
+  const allVisibleUnlearnedSelected =
+    filteredUnlearnedCustomers.length > 0 &&
+    filteredUnlearnedCustomers.every((c) => selectedUnlearnedMkhs.has(c.mkh));
+
+  const allVisibleLearnedSelected =
+    filteredLearnedCustomers.length > 0 &&
+    filteredLearnedCustomers.every((c) => selectedLearnedMkhs.has(c.mkh));
 
   const selectedCustomer = useMemo(
-    () => rawCustomers?.find((c) => c.mkh === selectedMkh) ?? null,
-    [rawCustomers, selectedMkh]
+    () => (selectedLearnedList.length === 1 ? selectedLearnedList[0] : null),
+    [selectedLearnedList]
   );
 
   const matchedProfile = useMemo(
     () =>
       selectedCustomer
-        ? profiles.find(
-            (p) => p.mkh.trim().toLowerCase() === selectedCustomer.mkh.trim().toLowerCase()
-          ) ?? null
+        ? profileByMkh.get(selectedCustomer.mkh.trim().toLowerCase()) ?? null
         : null,
-    [profiles, selectedCustomer]
+    [profileByMkh, selectedCustomer]
   );
 
   const nameMismatchInfo = useMemo(() => {
@@ -307,29 +409,99 @@ export function ExportStatementView({
     );
   }, [errorLogs, matchedProfile]);
 
-  function handleSelectCustomer(mkh: string) {
-    setSelectedMkh(mkh);
+  function applySelectedLearnedSet(next: Set<string>) {
+    setSelectedLearnedMkhs(next);
     setConfirmedNameMismatch(false);
     setCalculatedWb(null);
     setAuditReport(null);
     setConfirmedAuditErrors(false);
+    setAuditBatchSaveMsg(null);
+    setMultiZipBuffer(null);
+    setMultiZipSummary(null);
     setErrorMsg(null);
 
-    const prof = profiles.find(
-      (p) => p.mkh.trim().toLowerCase() === mkh.trim().toLowerCase()
-    );
-    if (prof && rawPreview) {
-      const rawHeaders = rawPreview.headerCandidates.map((h) =>
-        h.headerName.startsWith('(Cột ') ? '' : h.headerName
-      );
-      const { hasMismatch, items } = buildColumnMapping(prof.rawHeaders, rawHeaders);
-      setMappingItems(items);
-      setHasHeaderMismatch(hasMismatch);
-      setConfirmedHeaderMapping(!hasMismatch);
+    const matchedList = allLearnedCustomers.filter((c) => next.has(c.mkh));
+    if (matchedList.length === 1 && rawPreview) {
+      const prof = profileByMkh.get(matchedList[0].mkh.trim().toLowerCase());
+      if (prof) {
+        const { hasMismatch, items } = buildColumnMapping(prof.rawHeaders, rawHeaders);
+        setMappingItems(items);
+        setHasHeaderMismatch(hasMismatch);
+        setConfirmedHeaderMapping(!hasMismatch);
+        return;
+      }
+    }
+    setMappingItems(null);
+    setHasHeaderMismatch(false);
+    setConfirmedHeaderMapping(false);
+  }
+
+  function handleToggleLearnedCustomer(mkh: string) {
+    const next = new Set(selectedLearnedMkhs);
+    if (next.has(mkh)) {
+      next.delete(mkh);
     } else {
-      setMappingItems(null);
-      setHasHeaderMismatch(false);
-      setConfirmedHeaderMapping(false);
+      next.add(mkh);
+    }
+    applySelectedLearnedSet(next);
+  }
+
+  function handleToggleSelectAllVisibleLearned() {
+    const next = new Set(selectedLearnedMkhs);
+    if (allVisibleLearnedSelected) {
+      for (const c of filteredLearnedCustomers) next.delete(c.mkh);
+    } else {
+      for (const c of filteredLearnedCustomers) next.add(c.mkh);
+    }
+    applySelectedLearnedSet(next);
+  }
+
+  function handleToggleUnlearnedCustomer(mkh: string) {
+    setSelectedUnlearnedMkhs((prev) => {
+      const next = new Set(prev);
+      if (next.has(mkh)) next.delete(mkh);
+      else next.add(mkh);
+      return next;
+    });
+  }
+
+  function handleToggleSelectAllVisibleUnlearned() {
+    setSelectedUnlearnedMkhs((prev) => {
+      const next = new Set(prev);
+      if (allVisibleUnlearnedSelected) {
+        for (const c of filteredUnlearnedCustomers) next.delete(c.mkh);
+      } else {
+        for (const c of filteredUnlearnedCustomers) next.add(c.mkh);
+      }
+      return next;
+    });
+  }
+
+  async function handleDownloadSelectedUnlearnedRaw() {
+    if (!rawBuffer || selectedUnlearnedList.length === 0) return;
+    setExtractingUnlearned(true);
+    setErrorMsg(null);
+    try {
+      const res = await exportUnlearnedRawFiles({
+        rawBuffer,
+        rawFileName: rawPreview?.fileName,
+        rawSheetName: rawSheet,
+        headerRow,
+        selectedCustomers: selectedUnlearnedList,
+      });
+      downloadUint8ArrayAsFile(
+        res.buffer,
+        res.fileName,
+        res.isZip ? 'application/zip' : undefined
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Không thể trích xuất dữ liệu raw cho các khách hàng chưa học.'
+      );
+    } finally {
+      setExtractingUnlearned(false);
     }
   }
 
@@ -400,6 +572,59 @@ export function ExportStatementView({
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi tính toán công thức bảng kê.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleRunMultiSelectedZip() {
+    if (!rawBuffer || selectedLearnedList.length < 2 || !isMonthYearReady) return;
+    const selectedProfiles: CustomerProfile[] = [];
+    for (const rc of selectedLearnedList) {
+      const prof = profileByMkh.get(rc.mkh.trim().toLowerCase());
+      if (prof) selectedProfiles.push(prof);
+    }
+    if (selectedProfiles.length < 2) return;
+
+    setMultiZipRunning(true);
+    setErrorMsg(null);
+    setMultiZipBuffer(null);
+    setMultiZipSummary(null);
+    setMultiZipProgress({
+      current: 0,
+      total: selectedProfiles.length,
+      mkh: selectedProfiles[0].mkh,
+      customerName: selectedProfiles[0].customerName,
+    });
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      const month = selectedMonth;
+      const year = selectedYear.trim();
+      const res = await runBatchStatementExport({
+        profiles: selectedProfiles,
+        rawCustomers: selectedLearnedList,
+        rawHeaders,
+        rawBuffer,
+        rawFileName: rawPreview?.fileName,
+        rawSheetName: rawSheet,
+        month,
+        year,
+        zipLayout: multiZipLayout,
+        errorLogs,
+        zipFileNameOverride: `BangKe_DaChon_${selectedProfiles.length}khach_Thang_${month}_Nam_${year}.zip`,
+        onProgress: (p) => setMultiZipProgress(p),
+      });
+      setMultiZipBuffer(res.zipBuffer);
+      setMultiZipSummary(res.summary);
+      downloadUint8ArrayAsFile(res.zipBuffer, res.summary.zipFileName, 'application/zip');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Lỗi khi tính toán và đóng gói gói .zip cho các khách hàng đã chọn.'
+      );
+    } finally {
+      setMultiZipRunning(false);
+      setMultiZipProgress(null);
     }
   }
 
@@ -801,7 +1026,7 @@ export function ExportStatementView({
                     : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
-                Xuất từng khách hàng
+                Chọn khách xuất (lẻ / .zip)
               </button>
               <button
                 type="button"
@@ -842,8 +1067,8 @@ export function ExportStatementView({
           ) : (
             <>
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                {/* Customer selector with search */}
-                <div className="ghn-card p-5 lg:col-span-7">
+                {/* Customer selector split into 2.1 (Unlearned) & 2.2 (Learned) with multi-select */}
+                <div className="ghn-card p-5 lg:col-span-7 space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="font-display text-base font-semibold text-[#0F172A]">
                       02. Chọn khách hàng trong file raw ({rawCustomers.length})
@@ -851,65 +1076,261 @@ export function ExportStatementView({
                     <button
                       type="button"
                       onClick={() => setRawCustomers(null)}
-                      className="text-xs font-medium text-[#004A70] hover:underline"
+                      className="text-xs font-medium text-[#004A70] hover:underline whitespace-nowrap shrink-0"
                     >
                       Đổi cột MKH/Tên
                     </button>
                   </div>
 
-                  <div className="relative mt-3">
+                  {/* Shared search input */}
+                  <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#64748B]" />
                     <input
                       type="text"
                       value={customerSearch}
                       onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Tìm theo Mã khách hàng (MKH) hoặc Tên khách hàng..."
+                      placeholder="Tìm theo Mã khách hàng (MKH) hoặc Tên khách hàng ở cả 2 bảng..."
                       className="ghn-input min-h-[40px] w-full bg-[#F7F9FB] py-2 pl-9 pr-3 text-sm focus:bg-white"
                     />
                   </div>
 
-                  <div className="mt-3 max-h-64 overflow-y-auto rounded-xl border border-[#E5ECF2] divide-y divide-[#F1F5F9]">
-                    {filteredCustomers.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-[#64748B]">
-                        Không tìm thấy khách hàng khớp "{customerSearch}".
+                  {/* 2.1 Unlearned Customers */}
+                  <div className="overflow-hidden rounded-xl border border-[#FED7AA] bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FED7AA] bg-[#FFF4ED] px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs sm:text-sm font-semibold text-[#9A3412]">
+                          2.1 Các khách hàng chưa học ({filteredUnlearnedCustomers.length}/{allUnlearnedCustomers.length})
+                        </h3>
+                        {selectedUnlearnedList.length > 0 && (
+                          <span className="rounded-md bg-[#F26522] px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums-mono">
+                            Đã chọn {selectedUnlearnedList.length}
+                          </span>
+                        )}
                       </div>
-                    ) : (
-                      filteredCustomers.map((c) => {
-                        const hasProfile = profiles.some(
-                          (p) => p.mkh.trim().toLowerCase() === c.mkh.trim().toLowerCase()
-                        );
-                        const isSelected = selectedMkh === c.mkh;
-                        return (
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {filteredUnlearnedCustomers.length > 0 && (
                           <button
-                            key={c.mkh}
                             type="button"
-                            onClick={() => handleSelectCustomer(c.mkh)}
-                            className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition-colors ${
-                              isSelected ? 'bg-[#EDF4F8] text-[#004A70]' : 'hover:bg-[#F7F9FB] text-[#0F172A]'
-                            }`}
+                            onClick={handleToggleSelectAllVisibleUnlearned}
+                            className="rounded-lg border border-[#FDBA74] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9A3412] hover:bg-[#FFF9F5] whitespace-nowrap"
                           >
-                            <div className="min-w-0">
-                              <div className="truncate font-medium">
-                                <span className="font-mono">{c.mkh}</span> - {c.customerName}
-                              </div>
-                              <div className="mt-0.5 text-xs text-[#64748B] tabular-nums-mono">
-                                {formatViNumber(c.rowCount)} dòng trong raw ·{' '}
-                                {hasProfile ? (
-                                  <span className="text-[#16A34A] font-medium">Đã có hồ sơ</span>
-                                ) : (
-                                  <span className="text-[#F26522] font-medium">Chưa học hồ sơ</span>
-                                )}
-                              </div>
-                            </div>
+                            {allVisibleUnlearnedSelected ? 'Bỏ chọn bảng 2.1' : 'Chọn tất cả'}
                           </button>
-                        );
-                      })
-                    )}
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleDownloadSelectedUnlearnedRaw}
+                          disabled={selectedUnlearnedList.length === 0 || extractingUnlearned}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#004A70] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#004A70] hover:bg-[#EDF4F8] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+                        >
+                          <Download className="h-3 w-3" />
+                          {extractingUnlearned
+                            ? 'Đang trích xuất...'
+                            : `Tải raw (${selectedUnlearnedList.length})`}
+                        </button>
+                        {allUnlearnedCustomers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={onGoToLearn}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#F26522] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#DA5516] whitespace-nowrap"
+                          >
+                            <BookOpen className="h-3 w-3" />
+                            Học khách hàng
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto">
+                      {allUnlearnedCustomers.length === 0 ? (
+                        <div className="p-3.5 text-center text-xs text-[#16A34A] font-medium">
+                          Tất cả khách hàng trong file raw đều đã có hồ sơ học mẫu.
+                        </div>
+                      ) : filteredUnlearnedCustomers.length === 0 ? (
+                        <div className="p-3.5 text-center text-xs text-[#64748B]">
+                          Không có khách hàng chưa học nào khớp "{customerSearch}".
+                        </div>
+                      ) : (
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="sticky top-0 border-b border-[#E5ECF2] bg-[#F7F9FB] text-[#64748B]">
+                              <th className="w-9 px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={allVisibleUnlearnedSelected}
+                                  onChange={handleToggleSelectAllVisibleUnlearned}
+                                  aria-label="Chọn tất cả khách hàng chưa học đang hiển thị"
+                                  className="h-3.5 w-3.5 accent-[#F26522]"
+                                />
+                              </th>
+                              <th className="px-2.5 py-2">MKH</th>
+                              <th className="px-2.5 py-2">Tên khách hàng</th>
+                              <th className="px-3 py-2 text-right">Số dòng</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F1F5F9]">
+                            {filteredUnlearnedCustomers.map((c) => {
+                              const checked = selectedUnlearnedMkhs.has(c.mkh);
+                              return (
+                                <tr
+                                  key={c.mkh}
+                                  onClick={() => handleToggleUnlearnedCustomer(c.mkh)}
+                                  className={`cursor-pointer transition-colors ${
+                                    checked
+                                      ? 'bg-[#FFF4ED]/80 text-[#0F172A]'
+                                      : 'hover:bg-[#F7F9FB] text-[#0F172A]'
+                                  }`}
+                                >
+                                  <td
+                                    className="px-3 py-2 text-center"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleUnlearnedCustomer(c.mkh)}
+                                      className="h-3.5 w-3.5 accent-[#F26522]"
+                                    />
+                                  </td>
+                                  <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-[#F26522]">
+                                    {c.mkh}
+                                  </td>
+                                  <td className="max-w-[240px] truncate px-2.5 py-2 font-medium">
+                                    {c.customerName}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums-mono text-[#64748B]">
+                                    {formatViNumber(c.rowCount)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2.2 Learned Customers */}
+                  <div className="overflow-hidden rounded-xl border border-[#D2DDE6] bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5ECF2] bg-[#EDF4F8] px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs sm:text-sm font-semibold text-[#004A70]">
+                          2.2 Các khách hàng đã học ({filteredLearnedCustomers.length}/{allLearnedCustomers.length})
+                        </h3>
+                        {selectedLearnedList.length === 0 ? (
+                          <span className="text-[11px] text-[#64748B]">
+                            Chọn 1 để xem trước · từ 2 trở lên xuất .zip
+                          </span>
+                        ) : selectedLearnedList.length === 1 ? (
+                          <span className="rounded-md bg-[#004A70] px-2 py-0.5 text-[11px] font-semibold text-white">
+                            Đã chọn 1 · Xem trước & tải lẻ
+                          </span>
+                        ) : (
+                          <span className="rounded-md bg-[#004A70] px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums-mono">
+                            Đã chọn {selectedLearnedList.length} · Xuất gói .zip
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {filteredLearnedCustomers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleToggleSelectAllVisibleLearned}
+                            className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#004A70] hover:bg-[#F7F9FB] whitespace-nowrap"
+                          >
+                            {allVisibleLearnedSelected ? 'Bỏ chọn hiển thị' : 'Chọn tất cả'}
+                          </button>
+                        )}
+                        {selectedLearnedList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => applySelectedLearnedSet(new Set())}
+                            className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#64748B] hover:text-[#0F172A] whitespace-nowrap"
+                          >
+                            Bỏ chọn ({selectedLearnedList.length})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="max-h-64 overflow-y-auto">
+                      {allLearnedCustomers.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-[#64748B]">
+                          Chưa có khách hàng nào trong file raw khớp với hồ sơ đã học.
+                        </div>
+                      ) : filteredLearnedCustomers.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-[#64748B]">
+                          Không có khách hàng đã học nào khớp "{customerSearch}".
+                        </div>
+                      ) : (
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="sticky top-0 border-b border-[#E5ECF2] bg-[#F7F9FB] text-[#64748B]">
+                              <th className="w-9 px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={allVisibleLearnedSelected}
+                                  onChange={handleToggleSelectAllVisibleLearned}
+                                  aria-label="Chọn tất cả khách hàng đã học đang hiển thị"
+                                  className="h-3.5 w-3.5 accent-[#004A70]"
+                                />
+                              </th>
+                              <th className="px-2.5 py-2">MKH</th>
+                              <th className="px-2.5 py-2">Tên khách hàng</th>
+                              <th className="px-2.5 py-2 text-right">Số dòng</th>
+                              <th className="px-3 py-2 text-right">Hồ sơ</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F1F5F9]">
+                            {filteredLearnedCustomers.map((c) => {
+                              const checked = selectedLearnedMkhs.has(c.mkh);
+                              return (
+                                <tr
+                                  key={c.mkh}
+                                  onClick={() => handleToggleLearnedCustomer(c.mkh)}
+                                  className={`cursor-pointer transition-colors ${
+                                    checked
+                                      ? 'bg-[#EDF4F8] text-[#004A70]'
+                                      : 'hover:bg-[#F7F9FB] text-[#0F172A]'
+                                  }`}
+                                >
+                                  <td
+                                    className="px-3 py-2 text-center"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleLearnedCustomer(c.mkh)}
+                                      className="h-3.5 w-3.5 accent-[#004A70]"
+                                    />
+                                  </td>
+                                  <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-[#004A70]">
+                                    {c.mkh}
+                                  </td>
+                                  <td className="max-w-[220px] truncate px-2.5 py-2 font-medium">
+                                    {c.customerName}
+                                  </td>
+                                  <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums-mono text-[#64748B]">
+                                    {formatViNumber(c.rowCount)}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3 py-2 text-right font-medium text-[#16A34A]">
+                                    Đã có hồ sơ
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* Month & Year selection */}
-                <div className="ghn-card p-5 lg:col-span-5 flex flex-col justify-between">
+                <div className="ghn-card p-5 lg:col-span-5 flex flex-col justify-between space-y-4">
                   <div>
                     <h2 className="font-display text-base font-semibold text-[#0F172A]">
                       03. Chọn Tháng và Năm xuất bảng kê
@@ -925,10 +1346,13 @@ export function ExportStatementView({
                         </label>
                         <select
                           value={selectedMonth}
+                          disabled={multiZipRunning}
                           onChange={(e) => {
                             setSelectedMonth(e.target.value);
                             setCalculatedWb(null);
                             setAuditReport(null);
+                            setMultiZipBuffer(null);
+                            setMultiZipSummary(null);
                           }}
                           className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                         >
@@ -949,56 +1373,155 @@ export function ExportStatementView({
                           inputMode="numeric"
                           maxLength={4}
                           value={selectedYear}
+                          disabled={multiZipRunning}
                           onChange={(e) => {
                             setSelectedYear(e.target.value.replace(/\D/g, '').slice(0, 4));
                             setCalculatedWb(null);
                             setAuditReport(null);
+                            setMultiZipBuffer(null);
+                            setMultiZipSummary(null);
                           }}
                           placeholder="VD: 2026"
                           className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                         />
                       </div>
                     </div>
+
+                    {selectedLearnedList.length >= 2 && (
+                      <div className="mt-5 border-t border-[#E5ECF2] pt-4">
+                        <label className="block text-xs font-medium text-[#475569]">
+                          Cấu trúc thư mục trong gói .zip
+                        </label>
+                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <label
+                            className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-xs transition-colors ${
+                              multiZipLayout === 'by_customer'
+                                ? 'border-[#004A70] bg-[#EDF4F8]/70 text-[#0F172A]'
+                                : 'border-[#E5ECF2] bg-white text-[#475569] hover:bg-[#F7F9FB]'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="multiZipLayout"
+                              checked={multiZipLayout === 'by_customer'}
+                              onChange={() => setMultiZipLayout('by_customer')}
+                              className="mt-0.5 accent-[#004A70]"
+                            />
+                            <span>
+                              <strong className="block text-[#0F172A]">Mỗi khách 1 thư mục</strong>
+                              <span className="text-[11px] text-[#64748B]">MKH - Tên / A & B</span>
+                            </span>
+                          </label>
+
+                          <label
+                            className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-xs transition-colors ${
+                              multiZipLayout === 'by_file_type'
+                                ? 'border-[#004A70] bg-[#EDF4F8]/70 text-[#0F172A]'
+                                : 'border-[#E5ECF2] bg-white text-[#475569] hover:bg-[#F7F9FB]'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="multiZipLayout"
+                              checked={multiZipLayout === 'by_file_type'}
+                              onChange={() => setMultiZipLayout('by_file_type')}
+                              className="mt-0.5 accent-[#004A70]"
+                            />
+                            <span>
+                              <strong className="block text-[#0F172A]">Chia theo File A / B</strong>
+                              <span className="text-[11px] text-[#64748B]">2 thư mục riêng</span>
+                            </span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="mt-5 border-t border-[#E5ECF2] pt-4 text-xs text-[#64748B]">
-                    {selectedCustomer ? (
+                  <div className="border-t border-[#E5ECF2] pt-4 space-y-3 text-xs text-[#64748B]">
+                    {selectedLearnedList.length === 0 ? (
                       <div>
-                        Đang chọn:{' '}
+                        Chưa chọn khách hàng nào ở bảng <strong>2.2 Các khách hàng đã học</strong>.
+                        {selectedUnlearnedList.length > 0 && (
+                          <span className="mt-1 block text-[#9A3412]">
+                            Bạn đang tick {selectedUnlearnedList.length} khách chưa học ở bảng 2.1 (có thể bấm "Tải raw" ở bảng 2.1 để tạo file học mẫu).
+                          </span>
+                        )}
+                      </div>
+                    ) : selectedLearnedList.length === 1 && selectedCustomer ? (
+                      <div>
+                        Đang chọn (xem trước & tải lẻ):{' '}
                         <strong className="text-[#0F172A]">
                           {selectedCustomer.mkh} - {selectedCustomer.customerName}
                         </strong>{' '}
                         ({formatViNumber(selectedCustomer.rowCount)} dòng)
                       </div>
                     ) : (
-                      <div>Chưa chọn khách hàng.</div>
+                      <>
+                        <div>
+                          Đang chọn{' '}
+                          <strong className="text-[#004A70] tabular-nums-mono">
+                            {selectedLearnedList.length} khách hàng đã học
+                          </strong>{' '}
+                          ({formatViNumber(selectedLearnedTotalRows)} dòng · xuất{' '}
+                          {selectedLearnedList.length * 2} file vào .zip)
+                        </div>
+                        {!isMonthYearReady && (
+                          <div className="font-medium text-[#F26522]">
+                            Vui lòng chọn Tháng (01–12) và Năm (4 chữ số) trước khi xuất gói .zip.
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleRunMultiSelectedZip}
+                          disabled={multiZipRunning || !isMonthYearReady}
+                          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                        >
+                          <Archive className="h-4 w-4" />
+                          {multiZipRunning
+                            ? 'Đang tính toán & đóng gói .zip...'
+                            : `Chạy & đóng gói .zip (${selectedLearnedList.length} khách)`}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* Validation Gate: Missing Profile */}
-              {selectedCustomer && !matchedProfile && (
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#FED7AA] bg-[#FFF4ED] p-5 text-sm text-[#9A3412]">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#F26522]" />
-                    <div>
-                      <div className="font-semibold">
-                        MKH "{selectedCustomer.mkh}" chưa có hồ sơ đã học
-                      </div>
-                      <div className="mt-1 text-xs">
-                        Hệ thống dừng tính toán và không thể xuất bảng kê vì chưa có công thức và bảng giá cho khách hàng này.
-                      </div>
-                    </div>
+              {/* Multi-select >= 2 progress & batch result */}
+              {selectedLearnedList.length >= 2 && multiZipRunning && multiZipProgress && (
+                <div className="ghn-card p-5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#0F172A]">
+                      Đang xử lý khách hàng{' '}
+                      <span className="font-mono text-[#004A70]">{multiZipProgress.mkh}</span> —{' '}
+                      {multiZipProgress.customerName}
+                    </span>
+                    <span className="font-mono text-[#64748B] tabular-nums-mono">
+                      {multiZipProgress.current} / {multiZipProgress.total}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onGoToLearn}
-                    className="rounded-xl bg-[#004A70] px-4 py-2 text-xs font-medium text-white hover:bg-[#003856] whitespace-nowrap shrink-0"
-                  >
-                    Đi tới Học khách hàng
-                  </button>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
+                    <div
+                      className="h-full rounded-full bg-[#004A70] transition-all duration-150"
+                      style={{
+                        width: `${
+                          multiZipProgress.total > 0
+                            ? Math.round((multiZipProgress.current / multiZipProgress.total) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
                 </div>
+              )}
+
+              {selectedLearnedList.length >= 2 && multiZipSummary && multiZipBuffer && (
+                <BatchResultCard
+                  summary={multiZipSummary}
+                  zipBuffer={multiZipBuffer}
+                  titlePrefix={`Đã hoàn tất xuất ${multiZipSummary.processedItems.length} khách đã chọn`}
+                  onErrorLogsSaved={onErrorLogsSaved}
+                />
               )}
 
               {/* Error log warnings for selected customer (proactive memory check) */}

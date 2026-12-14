@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -12,14 +12,18 @@ import type {
   ConfirmedDiscrepancyRule,
   CustomerProfile,
   ErrorLogEntry,
+  OverviewRawAnalyticsSession,
 } from '../types/domain';
 import { formatViNumber } from '../engine/formulaUtils';
 import { computeEffectiveProfileCalibration } from '../engine/confirmedRules';
+import { OverviewRevenueSection } from './OverviewRevenueSection';
 
 interface DashboardOverviewViewProps {
   profiles: CustomerProfile[];
   errorLogs: ErrorLogEntry[];
   confirmedRules?: ConfirmedDiscrepancyRule[];
+  overviewRawSession: OverviewRawAnalyticsSession | null;
+  onUpdateOverviewRawSession: (next: OverviewRawAnalyticsSession | null) => void;
   onGoToLearn: () => void;
   onOpenBackup: () => void;
   onSelectProfileForTest: (mkh: string) => void;
@@ -48,12 +52,15 @@ export function DashboardOverviewView({
   profiles,
   errorLogs,
   confirmedRules = [],
+  overviewRawSession,
+  onUpdateOverviewRawSession,
   onGoToLearn,
   onOpenBackup,
   onSelectProfileForTest,
 }: DashboardOverviewViewProps) {
   const [selectedMkhFilter, setSelectedMkhFilter] = useState<string>('ALL');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const triggerRawUploadRef = useRef<(() => void) | null>(null);
 
   const filteredProfiles = useMemo(() => {
     if (selectedMkhFilter === 'ALL') return profiles;
@@ -341,6 +348,15 @@ export function DashboardOverviewView({
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => triggerRawUploadRef.current?.()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#004A70] bg-white px-4 py-2 text-sm font-semibold text-[#004A70] hover:bg-[#EDF4F8] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="h-4 w-4" />
+              Import Raw
+            </button>
 
             <button
               type="button"
@@ -1023,8 +1039,20 @@ export function DashboardOverviewView({
               </div>
             </div>
           </div>
+
+          {/* Raw Revenue & Fee Structure Dashboard (session-only) */}
+          <OverviewRevenueSection
+            profiles={profiles}
+            errorLogs={errorLogs}
+            selectedMkhFilter={selectedMkhFilter}
+            session={overviewRawSession}
+            onUpdateSession={onUpdateOverviewRawSession}
+            onSelectProfileForTest={onSelectProfileForTest}
+            triggerUploadRef={triggerRawUploadRef}
+          />
         </>
       )}
     </div>
   );
 }
+

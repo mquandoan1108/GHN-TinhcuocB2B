@@ -14,7 +14,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { ConfirmedDiscrepancyRule, CustomerProfile, ErrorLogEntry } from './types/domain';
+import type {
+  ConfirmedDiscrepancyRule,
+  CustomerProfile,
+  ErrorLogEntry,
+  OverviewRawAnalyticsSession,
+} from './types/domain';
 import {
   ensureDefaultGlobalRulesCloud,
   getAllConfirmedRulesCloud,
@@ -49,6 +54,8 @@ export default function App() {
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [overviewRawSession, setOverviewRawSession] =
+    useState<OverviewRawAnalyticsSession | null>(null);
 
   const loadAllData = useCallback(async () => {
     if (accessState !== 'authorized') return;
@@ -442,6 +449,8 @@ export default function App() {
               profiles={profiles}
               errorLogs={errorLogs}
               confirmedRules={confirmedRules}
+              overviewRawSession={overviewRawSession}
+              onUpdateOverviewRawSession={setOverviewRawSession}
               onGoToLearn={() => handleNavigate('learn')}
               onOpenBackup={() => setIsBackupOpen(true)}
               onSelectProfileForTest={(mkh) => {

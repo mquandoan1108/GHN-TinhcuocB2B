@@ -196,6 +196,14 @@ export interface BkPreviewCell {
   numFmt?: string;
 }
 
+export interface BkSummaryMetrics {
+  totalOrders: number | null; // Tổng Đơn
+  freightFee: number | null; // Cước
+  vatFee: number | null; // VAT
+  totalFreight: number | null; // Tổng Cước
+  matchedLabels: string[];
+}
+
 export interface ExportAuditReport {
   mkh: string;
   customerName: string;
@@ -210,6 +218,7 @@ export interface ExportAuditReport {
   relatedErrorLogs: ErrorLogEntry[];
   bkPreviewRows: BkPreviewCell[][];
   bkColCount: number;
+  bkSummary?: BkSummaryMetrics;
 }
 
 export interface SelfTestMismatch {
@@ -287,3 +296,33 @@ export interface BatchExportProgress {
   customerName: string;
 }
 
+export interface OverviewCustomerRevenueItem {
+  mkh: string;
+  customerName: string;
+  rowCount: number;
+  revenue: number;
+  revenueColHeader: string;
+  bkTotalOrders: number | null;
+  bkFreightFee: number | null;
+  bkVatFee: number | null;
+  bkTotalFreight: number | null;
+  bkMatchedLabels: string[];
+  componentFeeTotal: number;
+  feeTotals: FeeColumnTotal[];
+  componentFees: FeeColumnTotal[];
+  errorCellCount: number;
+  missingMappingCount: number;
+  hasNameMismatch: boolean;
+  fatalError: string | null;
+}
+
+export interface OverviewRawAnalyticsSession {
+  fileName: string;
+  sheetName: string;
+  computedAt: string;
+  totalRawCustomers: number;
+  totalRawRows: number;
+  matchedCustomersCount: number;
+  unlearnedCustomersCount: number;
+  customerItems: OverviewCustomerRevenueItem[];
+}

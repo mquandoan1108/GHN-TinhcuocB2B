@@ -64,12 +64,7 @@ export function BatchExportSection({
 
   const [zipBuffer, setZipBuffer] = useState<Uint8Array | null>(null);
   const [summary, setSummary] = useState<BatchExportSummary | null>(null);
-
-  const [statusFilter, setStatusFilter] = useState<'all' | 'issues' | 'clean'>('all');
-  const [expandedMkh, setExpandedMkh] = useState<string | null>(null);
   const [showCoverageLists, setShowCoverageLists] = useState(false);
-  const [savingLogsMkh, setSavingLogsMkh] = useState<string | null>(null);
-  const [logSaveMsg, setLogSaveMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const coverage = useMemo(
     () => computeBatchCoverage(profiles, rawCustomers),
@@ -93,8 +88,6 @@ export function BatchExportSection({
     setBatchError(null);
     setSummary(null);
     setZipBuffer(null);
-    setExpandedMkh(null);
-    setLogSaveMsg(null);
     setProgress({
       current: 0,
       total: coverage.matchedPairs.length,
@@ -128,129 +121,6 @@ export function BatchExportSection({
       setProgress(null);
     }
   }
-
-  function handleDownloadZip() {
-    if (!zipBuffer || !summary) return;
-    downloadUint8ArrayAsFile(zipBuffer, summary.zipFileName, 'application/zip');
-  }
-
-  async function handleSaveCustomerErrorsToLog(item: BatchCustomerResult) {
-    if (!item.auditReport || item.auditReport.errorCells.length === 0) return;
-    setSavingLogsMkh(item.mkh);
-    setLogSaveMsg(null);
-    try {
-      const nowIso = new Date().toISOString();
-      const entries: ErrorLogEntry[] = item.auditReport.errorCells.map((ec, idx) => ({
-        id: `err_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-        createdAt: nowIso,
-        mkh: item.mkh,
-        customerName: item.customerName,
-        sheetName: ec.sheetName,
-        cellOrColumn: `${ec.address} (${ec.colHeader})`,
-        calculatedValue: ec.errorValue,
-        expectedValue: '',
-        reasonOrRule: ec.diagnosedCause
-          ? `${ec.diagnosedCause}${ec.suggestedRule ? ` — ${ec.suggestedRule}` : ''} (${ec.rowContext})`
-          : ec.isLookupUnmatched
-          ? `Không khớp tuyến/vùng/giá (${ec.errorValue}) ở công thức ${ec.formula}`
-          : `Lỗi công thức ${ec.errorValue}: ${ec.formula}`,
-        source: 'export_audit',
-      }));
-      const { addedCount, skippedDuplicates } = await saveErrorLogsBatch(entries);
-      if (onErrorLogsSaved) await onErrorLogsSaved();
-      setLogSaveMsg({
-        type: 'ok',
-        text:
-          addedCount === 0 && skippedDuplicates > 0
-            ? `Các ô lỗi của ${item.mkh} đều đã có sẵn trong Nhật ký sai sót.`
-            : `Đã ghi ${addedCount} ô lỗi của ${item.mkh} vào Nhật ký sai sót${skippedDuplicates > 0 ? ` (bỏ qua ${skippedDuplicates} mục trùng)` : ''}.`,
-      });
-    } catch (err) {
-      setLogSaveMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Không thể lưu vào Nhật ký sai sót.',
-      });
-    } finally {
-      setSavingLogsMkh(null);
-    }
-  }
-
-  async function handleSaveAllBatchErrorsToLog() {
-    if (!summary) return;
-    const allEntries: ErrorLogEntry[] = [];
-    const nowIso = new Date().toISOString();
-    let seq = 0;
-
-    for (const item of summary.processedItems) {
-      if (!item.auditReport || item.auditReport.errorCells.length === 0) continue;
-      for (const ec of item.auditReport.errorCells) {
-        allEntries.push({
-          id: `err_${Date.now()}_${seq++}_${Math.random().toString(36).slice(2, 6)}`,
-          createdAt: nowIso,
-          mkh: item.mkh,
-          customerName: item.customerName,
-          sheetName: ec.sheetName,
-          cellOrColumn: `${ec.address} (${ec.colHeader})`,
-          calculatedValue: ec.errorValue,
-          expectedValue: '',
-          reasonOrRule: ec.diagnosedCause
-            ? `${ec.diagnosedCause}${ec.suggestedRule ? ` — ${ec.suggestedRule}` : ''} (${ec.rowContext})`
-            : ec.isLookupUnmatched
-            ? `Không khớp tuyến/vùng/giá (${ec.errorValue}) ở công thức ${ec.formula}`
-            : `Lỗi công thức ${ec.errorValue}: ${ec.formula}`,
-          source: 'export_audit',
-        });
-      }
-    }
-
-    if (allEntries.length === 0) return;
-    setSavingLogsMkh('__ALL__');
-    setLogSaveMsg(null);
-    try {
-      const { addedCount, skippedDuplicates } = await saveErrorLogsBatch(allEntries);
-      if (onErrorLogsSaved) await onErrorLogsSaved();
-      setLogSaveMsg({
-        type: 'ok',
-        text:
-          addedCount === 0 && skippedDuplicates > 0
-            ? 'Tất cả ô lỗi trong đợt chạy đều đã có sẵn trong Nhật ký sai sót.'
-            : `Đã ghi mới ${addedCount} ô lỗi vào Nhật ký sai sót${skippedDuplicates > 0 ? ` (bỏ qua ${skippedDuplicates} mục trùng)` : ''}.`,
-      });
-    } catch (err) {
-      setLogSaveMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Không thể lưu hàng loạt vào Nhật ký sai sót.',
-      });
-    } finally {
-      setSavingLogsMkh(null);
-    }
-  }
-
-  const filteredItems = useMemo(() => {
-    if (!summary) return [];
-    if (statusFilter === 'issues') {
-      return summary.processedItems.filter((i) => i.status !== 'clean');
-    }
-    if (statusFilter === 'clean') {
-      return summary.processedItems.filter((i) => i.status === 'clean');
-    }
-    return summary.processedItems;
-  }, [summary, statusFilter]);
-
-  const counts = useMemo(() => {
-    if (!summary) return { clean: 0, warning: 0, error: 0, totalErrorCells: 0 };
-    let clean = 0;
-    let warning = 0;
-    let error = 0;
-    let totalErrorCells = 0;
-    for (const item of summary.processedItems) {
-      if (item.status === 'clean') clean++;
-      else if (item.status === 'warning') warning++;
-      else error++;
-      totalErrorCells += item.auditReport?.errorCells.length ?? 0;
-    }
-    return { clean, warning, error, totalErrorCells };
-  }, [summary]);
 
   return (
     <div className="space-y-6">
@@ -523,283 +393,430 @@ export function BatchExportSection({
         )}
 
       {summary && zipBuffer && (
-        <div className="ghn-card space-y-5 p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5ECF2] pb-4">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" />
-              <div>
-                <h3 className="font-display text-base font-bold text-[#0F172A]">
-                  Đã hoàn tất xuất hàng loạt Tháng {summary.month}/{summary.year}
-                </h3>
-                <p className="mt-0.5 text-xs text-[#64748B] tabular-nums-mono">
-                  Đã đóng gói {summary.totalFilesInZip} file (.xlsx) của {summary.processedItems.length} khách hàng ·{' '}
-                  <span className="text-[#16A34A] font-medium">{counts.clean} sạch lỗi</span> ·{' '}
-                  <span className="text-[#F26522] font-medium">{counts.warning} có cảnh báo</span> ·{' '}
-                  <span className="text-[#DC2626] font-medium">{counts.error} có lỗi công thức</span>
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleDownloadZip}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#F26522] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#DA5516] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="h-4 w-4" />
-              Tải gói .zip ({summary.zipFileName})
-            </button>
-          </div>
-
-          {logSaveMsg && (
-            <div
-              className={`rounded-xl border p-3 text-xs ${
-                logSaveMsg.type === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                  : 'border-red-200 bg-red-50 text-red-900'
-              }`}
-            >
-              {logSaveMsg.text}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-xl bg-[#EDF4F8] p-1 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
-                  statusFilter === 'all'
-                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                Tất cả ({summary.processedItems.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('issues')}
-                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
-                  statusFilter === 'issues'
-                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                Có lỗi / cảnh báo ({counts.warning + counts.error})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('clean')}
-                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
-                  statusFilter === 'clean'
-                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                Sạch lỗi ({counts.clean})
-              </button>
-            </div>
-
-            {counts.totalErrorCells > 0 && (
-              <button
-                type="button"
-                onClick={handleSaveAllBatchErrorsToLog}
-                disabled={savingLogsMkh === '__ALL__'}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D2DDE6] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F7F9FB] disabled:opacity-50"
-              >
-                <Flag className="h-3.5 w-3.5 text-[#F26522]" />
-                {savingLogsMkh === '__ALL__'
-                  ? 'Đang ghi log...'
-                  : `Ghi tất cả ${counts.totalErrorCells} ô lỗi vào Nhật ký`}
-              </button>
-            )}
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-[#E5ECF2]">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
-                  <th className="px-3 py-2.5">MKH</th>
-                  <th className="px-3 py-2.5">Tên khách hàng</th>
-                  <th className="px-3 py-2.5 text-right">Số dòng</th>
-                  <th className="px-3 py-2.5 text-right">Tổng phí chính</th>
-                  <th className="px-3 py-2.5">Trạng thái đối soát</th>
-                  <th className="px-3 py-2.5 text-right">Chi tiết</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1F5F9]">
-                {filteredItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="px-3 py-6 text-center text-[#64748B]">
-                      Không có khách hàng nào thuộc bộ lọc đang chọn.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredItems.map((item) => {
-                    const isExpanded = expandedMkh === item.mkh;
-                    const errCount = item.auditReport?.errorCells.length ?? 0;
-                    const feeTotals = item.auditReport?.feeTotals ?? [];
-                    const primaryFee = feeTotals.length > 0 ? feeTotals[feeTotals.length - 1] : null;
-                    const hasDetail =
-                      item.status !== 'clean' ||
-                      Boolean(item.fatalError) ||
-                      errCount > 0;
-
-                    return (
-                      <Fragment key={item.mkh}>
-                        <tr
-                          className={
-                            item.status === 'error'
-                              ? 'bg-red-50/40'
-                              : item.status === 'warning'
-                              ? 'bg-[#FFF4ED]/50'
-                              : 'hover:bg-[#F7F9FB]'
-                          }
-                        >
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-[#004A70]">
-                            {item.mkh}
-                          </td>
-                          <td className="px-3 py-2.5 font-medium text-[#0F172A]">
-                            {item.customerName}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums-mono">
-                            {formatViNumber(item.rowCount)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums-mono text-[#0F172A]">
-                            {primaryFee ? formatViNumber(primaryFee.numericSum) : '—'}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            {item.status === 'clean' ? (
-                              <span className="font-medium text-[#16A34A]">Sạch lỗi (đã đóng gói A+B)</span>
-                            ) : item.status === 'warning' ? (
-                              <span className="font-medium text-[#F26522]">
-                                Cảnh báo:{' '}
-                                {[
-                                  item.nameMismatchNote ? 'lệch tên' : null,
-                                  item.missingMappingCount > 0
-                                    ? `thiếu ${item.missingMappingCount} cột`
-                                    : null,
-                                  item.auditReport && item.auditReport.bkRangeWarnings.length > 0
-                                    ? 'vùng BK cố định'
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(', ')}
-                              </span>
-                            ) : (
-                              <span className="font-medium text-[#DC2626]">
-                                {item.fatalError
-                                  ? `Lỗi chạy: ${item.fatalError}`
-                                  : `Có ${errCount} ô lỗi công thức`}
-                              </span>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                            {hasDetail ? (
-                              <button
-                                type="button"
-                                onClick={() => setExpandedMkh(isExpanded ? null : item.mkh)}
-                                className="font-medium text-[#004A70] hover:underline"
-                              >
-                                {isExpanded ? 'Thu gọn' : 'Xem chi tiết'}
-                              </button>
-                            ) : (
-                              <span className="text-[#64748B]">—</span>
-                            )}
-                          </td>
-                        </tr>
-                        {isExpanded && (
-                          <tr key={`${item.mkh}-detail`} className="bg-[#F7F9FB]">
-                            <td colSpan={6} className="p-4 space-y-3">
-                              <div className="space-y-1 text-xs text-[#334155]">
-                                {item.nameMismatchNote && (
-                                  <div>
-                                    <strong className="text-[#F26522]">Lệch tên:</strong>{' '}
-                                    {item.nameMismatchNote}
-                                  </div>
-                                )}
-                                {item.missingMappingCount > 0 && (
-                                  <div>
-                                    <strong className="text-[#F26522]">Lệch cột A:AO:</strong> Có{' '}
-                                    {item.missingMappingCount} cột trong hồ sơ không tìm thấy tiêu đề tương ứng trong file raw.
-                                  </div>
-                                )}
-                                {item.auditReport?.unsupportedFormulaWarnings.map((w, idx) => (
-                                  <div key={idx}>
-                                    <strong className="text-[#DC2626]">Hàm chưa hỗ trợ:</strong> {w}
-                                  </div>
-                                ))}
-                                {item.auditReport?.bkRangeWarnings.map((w, idx) => (
-                                  <div key={idx}>
-                                    <strong className="text-[#F26522]">Cảnh báo BK:</strong> {w}
-                                  </div>
-                                ))}
-                                {item.fatalError && (
-                                  <div className="text-[#DC2626]">
-                                    <strong>Lỗi xử lý:</strong> {item.fatalError}
-                                  </div>
-                                )}
-                              </div>
-
-                              {item.auditReport && item.auditReport.errorCells.length > 0 && (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-[#0F172A]">
-                                      Chi tiết ô lỗi ({item.auditReport.errorCells.length} ô):
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveCustomerErrorsToLog(item)}
-                                      disabled={savingLogsMkh === item.mkh}
-                                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-[#F7F9FB]"
-                                    >
-                                      <Flag className="h-3 w-3 text-[#F26522]" />
-                                      {savingLogsMkh === item.mkh
-                                        ? 'Đang ghi...'
-                                        : 'Ghi vào Nhật ký sai sót'}
-                                    </button>
-                                  </div>
-                                  <div className="max-h-48 overflow-auto rounded-xl border border-[#E5ECF2] bg-white">
-                                    <table className="w-full border-collapse text-left text-[11px]">
-                                      <thead>
-                                        <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-[#64748B]">
-                                          <th className="px-2.5 py-1.5">Sheet / Ô</th>
-                                          <th className="px-2.5 py-1.5">Cột</th>
-                                          <th className="px-2.5 py-1.5">Mã lỗi</th>
-                                          <th className="px-2.5 py-1.5">Chẩn đoán</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-[#F1F5F9]">
-                                        {item.auditReport.errorCells.slice(0, 25).map((ec, idx) => (
-                                          <tr key={idx}>
-                                            <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[#004A70]">
-                                              {ec.sheetName}!{ec.address}
-                                            </td>
-                                            <td className="px-2.5 py-1.5">{ec.colHeader}</td>
-                                            <td className="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold text-[#DC2626]">
-                                              {ec.errorValue}
-                                            </td>
-                                            <td className="px-2.5 py-1.5 text-[#334155]">
-                                              {ec.diagnosedCause || ec.formula}
-                                            </td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <BatchResultCard
+          summary={summary}
+          zipBuffer={zipBuffer}
+          onErrorLogsSaved={onErrorLogsSaved}
+        />
       )}
     </div>
   );
 }
+
+interface BatchResultCardProps {
+  summary: BatchExportSummary;
+  zipBuffer: Uint8Array;
+  titlePrefix?: string;
+  onErrorLogsSaved?: () => Promise<void>;
+}
+
+export function BatchResultCard({
+  summary,
+  zipBuffer,
+  titlePrefix = 'Đã hoàn tất xuất hàng loạt',
+  onErrorLogsSaved,
+}: BatchResultCardProps) {
+  const [statusFilter, setStatusFilter] = useState<'all' | 'issues' | 'clean'>('all');
+  const [expandedMkh, setExpandedMkh] = useState<string | null>(null);
+  const [savingLogsMkh, setSavingLogsMkh] = useState<string | null>(null);
+  const [logSaveMsg, setLogSaveMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const filteredItems = useMemo(() => {
+    if (statusFilter === 'issues') {
+      return summary.processedItems.filter((i) => i.status !== 'clean');
+    }
+    if (statusFilter === 'clean') {
+      return summary.processedItems.filter((i) => i.status === 'clean');
+    }
+    return summary.processedItems;
+  }, [summary, statusFilter]);
+
+  const counts = useMemo(() => {
+    let clean = 0;
+    let warning = 0;
+    let error = 0;
+    let totalErrorCells = 0;
+    for (const item of summary.processedItems) {
+      if (item.status === 'clean') clean++;
+      else if (item.status === 'warning') warning++;
+      else error++;
+      totalErrorCells += item.auditReport?.errorCells.length ?? 0;
+    }
+    return { clean, warning, error, totalErrorCells };
+  }, [summary]);
+
+  function handleDownloadZip() {
+    downloadUint8ArrayAsFile(zipBuffer, summary.zipFileName, 'application/zip');
+  }
+
+  async function handleSaveCustomerErrorsToLog(item: BatchCustomerResult) {
+    if (!item.auditReport || item.auditReport.errorCells.length === 0) return;
+    setSavingLogsMkh(item.mkh);
+    setLogSaveMsg(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const entries: ErrorLogEntry[] = item.auditReport.errorCells.map((ec, idx) => ({
+        id: `err_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: nowIso,
+        mkh: item.mkh,
+        customerName: item.customerName,
+        sheetName: ec.sheetName,
+        cellOrColumn: `${ec.address} (${ec.colHeader})`,
+        calculatedValue: ec.errorValue,
+        expectedValue: '',
+        reasonOrRule: ec.diagnosedCause
+          ? `${ec.diagnosedCause}${ec.suggestedRule ? ` — ${ec.suggestedRule}` : ''} (${ec.rowContext})`
+          : ec.isLookupUnmatched
+          ? `Không khớp tuyến/vùng/giá (${ec.errorValue}) ở công thức ${ec.formula}`
+          : `Lỗi công thức ${ec.errorValue}: ${ec.formula}`,
+        source: 'export_audit',
+      }));
+      const { addedCount, skippedDuplicates } = await saveErrorLogsBatch(entries);
+      if (onErrorLogsSaved) await onErrorLogsSaved();
+      setLogSaveMsg({
+        type: 'ok',
+        text:
+          addedCount === 0 && skippedDuplicates > 0
+            ? `Các ô lỗi của ${item.mkh} đều đã có sẵn trong Nhật ký sai sót.`
+            : `Đã ghi ${addedCount} ô lỗi của ${item.mkh} vào Nhật ký sai sót${skippedDuplicates > 0 ? ` (bỏ qua ${skippedDuplicates} mục trùng)` : ''}.`,
+      });
+    } catch (err) {
+      setLogSaveMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể lưu vào Nhật ký sai sót.',
+      });
+    } finally {
+      setSavingLogsMkh(null);
+    }
+  }
+
+  async function handleSaveAllBatchErrorsToLog() {
+    const allEntries: ErrorLogEntry[] = [];
+    const nowIso = new Date().toISOString();
+    let seq = 0;
+
+    for (const item of summary.processedItems) {
+      if (!item.auditReport || item.auditReport.errorCells.length === 0) continue;
+      for (const ec of item.auditReport.errorCells) {
+        allEntries.push({
+          id: `err_${Date.now()}_${seq++}_${Math.random().toString(36).slice(2, 6)}`,
+          createdAt: nowIso,
+          mkh: item.mkh,
+          customerName: item.customerName,
+          sheetName: ec.sheetName,
+          cellOrColumn: `${ec.address} (${ec.colHeader})`,
+          calculatedValue: ec.errorValue,
+          expectedValue: '',
+          reasonOrRule: ec.diagnosedCause
+            ? `${ec.diagnosedCause}${ec.suggestedRule ? ` — ${ec.suggestedRule}` : ''} (${ec.rowContext})`
+            : ec.isLookupUnmatched
+            ? `Không khớp tuyến/vùng/giá (${ec.errorValue}) ở công thức ${ec.formula}`
+            : `Lỗi công thức ${ec.errorValue}: ${ec.formula}`,
+          source: 'export_audit',
+        });
+      }
+    }
+
+    if (allEntries.length === 0) return;
+    setSavingLogsMkh('__ALL__');
+    setLogSaveMsg(null);
+    try {
+      const { addedCount, skippedDuplicates } = await saveErrorLogsBatch(allEntries);
+      if (onErrorLogsSaved) await onErrorLogsSaved();
+      setLogSaveMsg({
+        type: 'ok',
+        text:
+          addedCount === 0 && skippedDuplicates > 0
+            ? 'Tất cả ô lỗi trong đợt chạy đều đã có sẵn trong Nhật ký sai sót.'
+            : `Đã ghi mới ${addedCount} ô lỗi vào Nhật ký sai sót${skippedDuplicates > 0 ? ` (bỏ qua ${skippedDuplicates} mục trùng)` : ''}.`,
+      });
+    } catch (err) {
+      setLogSaveMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể lưu hàng loạt vào Nhật ký sai sót.',
+      });
+    } finally {
+      setSavingLogsMkh(null);
+    }
+  }
+
+  return (
+    <div className="ghn-card space-y-5 p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5ECF2] pb-4">
+        <div className="flex items-start gap-3">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" />
+          <div>
+            <h3 className="font-display text-base font-bold text-[#0F172A]">
+              {titlePrefix} Tháng {summary.month}/{summary.year}
+            </h3>
+            <p className="mt-0.5 text-xs text-[#64748B] tabular-nums-mono">
+              Đã đóng gói {summary.totalFilesInZip} file (.xlsx) của {summary.processedItems.length} khách hàng ·{' '}
+              <span className="text-[#16A34A] font-medium">{counts.clean} sạch lỗi</span> ·{' '}
+              <span className="text-[#F26522] font-medium">{counts.warning} có cảnh báo</span> ·{' '}
+              <span className="text-[#DC2626] font-medium">{counts.error} có lỗi công thức</span>
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDownloadZip}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#F26522] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#DA5516] transition-colors whitespace-nowrap shrink-0"
+        >
+          <Download className="h-4 w-4" />
+          Tải gói .zip ({summary.zipFileName})
+        </button>
+      </div>
+
+      {logSaveMsg && (
+        <div
+          className={`rounded-xl border p-3 text-xs ${
+            logSaveMsg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-900'
+          }`}
+        >
+          {logSaveMsg.text}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-xl bg-[#EDF4F8] p-1 text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
+              statusFilter === 'all'
+                ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            Tất cả ({summary.processedItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('issues')}
+            className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
+              statusFilter === 'issues'
+                ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            Có lỗi / cảnh báo ({counts.warning + counts.error})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('clean')}
+            className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
+              statusFilter === 'clean'
+                ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            Sạch lỗi ({counts.clean})
+          </button>
+        </div>
+
+        {counts.totalErrorCells > 0 && (
+          <button
+            type="button"
+            onClick={handleSaveAllBatchErrorsToLog}
+            disabled={savingLogsMkh === '__ALL__'}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D2DDE6] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F7F9FB] disabled:opacity-50"
+          >
+            <Flag className="h-3.5 w-3.5 text-[#F26522]" />
+            {savingLogsMkh === '__ALL__'
+              ? 'Đang ghi log...'
+              : `Ghi tất cả ${counts.totalErrorCells} ô lỗi vào Nhật ký`}
+          </button>
+        )}
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-[#E5ECF2]">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
+              <th className="px-3 py-2.5">MKH</th>
+              <th className="px-3 py-2.5">Tên khách hàng</th>
+              <th className="px-3 py-2.5 text-right">Số dòng</th>
+              <th className="px-3 py-2.5 text-right">Tổng phí chính</th>
+              <th className="px-3 py-2.5">Trạng thái đối soát</th>
+              <th className="px-3 py-2.5 text-right">Chi tiết</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#F1F5F9]">
+            {filteredItems.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-[#64748B]">
+                  Không có khách hàng nào thuộc bộ lọc đang chọn.
+                </td>
+              </tr>
+            ) : (
+              filteredItems.map((item) => {
+                const isExpanded = expandedMkh === item.mkh;
+                const errCount = item.auditReport?.errorCells.length ?? 0;
+                const feeTotals = item.auditReport?.feeTotals ?? [];
+                const primaryFee = feeTotals.length > 0 ? feeTotals[feeTotals.length - 1] : null;
+                const hasDetail =
+                  item.status !== 'clean' ||
+                  Boolean(item.fatalError) ||
+                  errCount > 0;
+
+                return (
+                  <Fragment key={item.mkh}>
+                    <tr
+                      className={
+                        item.status === 'error'
+                          ? 'bg-red-50/40'
+                          : item.status === 'warning'
+                          ? 'bg-[#FFF4ED]/50'
+                          : 'hover:bg-[#F7F9FB]'
+                      }
+                    >
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-[#004A70]">
+                        {item.mkh}
+                      </td>
+                      <td className="px-3 py-2.5 font-medium text-[#0F172A]">
+                        {item.customerName}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums-mono">
+                        {formatViNumber(item.rowCount)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums-mono text-[#0F172A]">
+                        {primaryFee ? formatViNumber(primaryFee.numericSum) : '—'}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.status === 'clean' ? (
+                          <span className="font-medium text-[#16A34A]">Sạch lỗi (đã đóng gói A+B)</span>
+                        ) : item.status === 'warning' ? (
+                          <span className="font-medium text-[#F26522]">
+                            Cảnh báo:{' '}
+                            {[
+                              item.nameMismatchNote ? 'lệch tên' : null,
+                              item.missingMappingCount > 0
+                                ? `thiếu ${item.missingMappingCount} cột`
+                                : null,
+                              item.auditReport && item.auditReport.bkRangeWarnings.length > 0
+                                ? 'vùng BK cố định'
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </span>
+                        ) : (
+                          <span className="font-medium text-[#DC2626]">
+                            {item.fatalError
+                              ? `Lỗi chạy: ${item.fatalError}`
+                              : `Có ${errCount} ô lỗi công thức`}
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        {hasDetail ? (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMkh(isExpanded ? null : item.mkh)}
+                            className="font-medium text-[#004A70] hover:underline"
+                          >
+                            {isExpanded ? 'Thu gọn' : 'Xem chi tiết'}
+                          </button>
+                        ) : (
+                          <span className="text-[#64748B]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr key={`${item.mkh}-detail`} className="bg-[#F7F9FB]">
+                        <td colSpan={6} className="p-4 space-y-3">
+                          <div className="space-y-1 text-xs text-[#334155]">
+                            {item.nameMismatchNote && (
+                              <div>
+                                <strong className="text-[#F26522]">Lệch tên:</strong>{' '}
+                                {item.nameMismatchNote}
+                              </div>
+                            )}
+                            {item.missingMappingCount > 0 && (
+                              <div>
+                                <strong className="text-[#F26522]">Lệch cột A:AO:</strong> Có{' '}
+                                {item.missingMappingCount} cột trong hồ sơ không tìm thấy tiêu đề tương ứng trong file raw.
+                              </div>
+                            )}
+                            {item.auditReport?.unsupportedFormulaWarnings.map((w, idx) => (
+                              <div key={idx}>
+                                <strong className="text-[#DC2626]">Hàm chưa hỗ trợ:</strong> {w}
+                              </div>
+                            ))}
+                            {item.auditReport?.bkRangeWarnings.map((w, idx) => (
+                              <div key={idx}>
+                                <strong className="text-[#F26522]">Cảnh báo BK:</strong> {w}
+                              </div>
+                            ))}
+                            {item.fatalError && (
+                              <div className="text-[#DC2626]">
+                                <strong>Lỗi xử lý:</strong> {item.fatalError}
+                              </div>
+                            )}
+                          </div>
+
+                          {item.auditReport && item.auditReport.errorCells.length > 0 && (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[#0F172A]">
+                                  Chi tiết ô lỗi ({item.auditReport.errorCells.length} ô):
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveCustomerErrorsToLog(item)}
+                                  disabled={savingLogsMkh === item.mkh}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-[#F7F9FB]"
+                                >
+                                  <Flag className="h-3 w-3 text-[#F26522]" />
+                                  {savingLogsMkh === item.mkh
+                                    ? 'Đang ghi...'
+                                    : 'Ghi vào Nhật ký sai sót'}
+                                </button>
+                              </div>
+                              <div className="max-h-48 overflow-auto rounded-xl border border-[#E5ECF2] bg-white">
+                                <table className="w-full border-collapse text-left text-[11px]">
+                                  <thead>
+                                    <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-[#64748B]">
+                                      <th className="px-2.5 py-1.5">Sheet / Ô</th>
+                                      <th className="px-2.5 py-1.5">Cột</th>
+                                      <th className="px-2.5 py-1.5">Mã lỗi</th>
+                                      <th className="px-2.5 py-1.5">Chẩn đoán</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#F1F5F9]">
+                                    {item.auditReport.errorCells.slice(0, 25).map((ec, idx) => (
+                                      <tr key={idx}>
+                                        <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[#004A70]">
+                                          {ec.sheetName}!{ec.address}
+                                        </td>
+                                        <td className="px-2.5 py-1.5">{ec.colHeader}</td>
+                                        <td className="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold text-[#DC2626]">
+                                          {ec.errorValue}
+                                        </td>
+                                        <td className="px-2.5 py-1.5 text-[#334155]">
+                                          {ec.diagnosedCause || ec.formula}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
