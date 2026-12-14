@@ -105,11 +105,27 @@ export interface ErrorLogEntry {
   source: 'self_test' | 'export_audit' | 'manual';
 }
 
+export interface ConfirmedDiscrepancyRule {
+  id: string;
+  ruleKey: string;
+  sheetName: string;
+  colLetter: string;
+  colHeader: string;
+  colLabel: string;
+  diagnosedCause: string;
+  suggestedRule: string;
+  sourceMkh: string;
+  sourceCustomerName: string;
+  confirmedAt: string;
+  confirmedByEmail?: string;
+}
+
 export interface BackupPayload {
   version: 1;
   exportedAt: string;
   profiles: CustomerProfile[];
   errorLogs: ErrorLogEntry[];
+  confirmedRules?: ConfirmedDiscrepancyRule[];
 }
 
 export interface WorkbookPreview {
@@ -212,6 +228,8 @@ export interface SelfTestMismatch {
 export interface DiagnosticGroupSummary {
   groupKey: string;
   sheetName: string;
+  colLetter?: string;
+  colHeader?: string;
   colLabel: string;
   count: number;
   sampleAddress: string;
@@ -228,6 +246,7 @@ export interface SelfTestResult {
   totalChecked: number;
   matchedCount: number;
   mismatchedCount: number;
+  confirmedMatchCount?: number;
   unsupportedFunctions: string[];
   mismatches: SelfTestMismatch[];
   diagnosticGroups: DiagnosticGroupSummary[];

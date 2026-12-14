@@ -346,6 +346,117 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ConfirmedDiscrepancyRule": {
+      "title": "ConfirmedDiscrepancyRule",
+      "description": "Global reconciliation rule confirming that a recurring formula discrepancy group is valid across all customer profiles.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic alphanumeric document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ruleKey": {
+          "type": "string",
+          "description": "Normalized signature combining column/sheet context and diagnosed cause.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "sheetName": {
+          "type": "string",
+          "description": "Sheet name where the discrepancy was confirmed.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "colLetter": {
+          "type": "string",
+          "description": "Column letter of the confirmed group.",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "colHeader": {
+          "type": "string",
+          "description": "Column header text for cross-customer matching.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "colLabel": {
+          "type": "string",
+          "description": "Display label combining column letter and header.",
+          "minLength": 1,
+          "maxLength": 220
+        },
+        "diagnosedCause": {
+          "type": "string",
+          "description": "Diagnosed discrepancy cause confirmed as valid.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "suggestedRule": {
+          "type": "string",
+          "description": "Associated note or reconciliation explanation.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "sourceMkh": {
+          "type": "string",
+          "description": "MKH of the customer profile where this rule was confirmed.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceCustomerName": {
+          "type": "string",
+          "description": "Customer name of the originating profile.",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "clientConfirmedAt": {
+          "type": "string",
+          "description": "ISO timestamp when confirmed.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "confirmedByUid": {
+          "type": "string",
+          "description": "UID of the team member who confirmed the rule.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "confirmedByEmail": {
+          "type": "string",
+          "description": "Email of the team member who confirmed the rule.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "ruleKey",
+        "sheetName",
+        "colLetter",
+        "colHeader",
+        "colLabel",
+        "diagnosedCause",
+        "suggestedRule",
+        "sourceMkh",
+        "sourceCustomerName",
+        "clientConfirmedAt",
+        "confirmedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -364,6 +475,10 @@
     "/errorLogs/{logId}": {
       "schema": { "$ref": "#/entities/ErrorLogEntry" },
       "description": "Shared reconciliation error logs and system-wide formula rules."
+    },
+    "/confirmedDiscrepancyRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/ConfirmedDiscrepancyRule" },
+      "description": "Shared global rules marking verified discrepancy groups as valid across all customer profiles."
     }
   }
 }

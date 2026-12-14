@@ -247,6 +247,59 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidConfirmedRule(data, ruleId) {
+      return data.keys().hasAll([
+          'id',
+          'ruleKey',
+          'sheetName',
+          'colLetter',
+          'colHeader',
+          'colLabel',
+          'diagnosedCause',
+          'suggestedRule',
+          'sourceMkh',
+          'sourceCustomerName',
+          'clientConfirmedAt',
+          'confirmedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ruleKey',
+          'sheetName',
+          'colLetter',
+          'colHeader',
+          'colLabel',
+          'diagnosedCause',
+          'suggestedRule',
+          'sourceMkh',
+          'sourceCustomerName',
+          'clientConfirmedAt',
+          'confirmedByUid',
+          'confirmedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == ruleId
+        && isValidId(data.id)
+        && data.ruleKey is string && data.ruleKey.size() >= 1 && data.ruleKey.size() <= 300
+        && data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 120
+        && data.colLetter is string && data.colLetter.size() >= 1 && data.colLetter.size() <= 16
+        && data.colHeader is string && data.colHeader.size() >= 1 && data.colHeader.size() <= 200
+        && data.colLabel is string && data.colLabel.size() >= 1 && data.colLabel.size() <= 220
+        && data.diagnosedCause is string && data.diagnosedCause.size() >= 1 && data.diagnosedCause.size() <= 500
+        && data.suggestedRule is string && data.suggestedRule.size() >= 1 && data.suggestedRule.size() <= 1000
+        && data.sourceMkh is string && data.sourceMkh.size() >= 1 && data.sourceMkh.size() <= 120
+        && data.sourceCustomerName is string && data.sourceCustomerName.size() >= 1 && data.sourceCustomerName.size() <= 250
+        && data.clientConfirmedAt is string && data.clientConfirmedAt.size() >= 1 && data.clientConfirmedAt.size() <= 64
+        && data.confirmedByUid is string && data.confirmedByUid.size() >= 1 && data.confirmedByUid.size() <= 128
+        && (!('confirmedByEmail' in data) || (data.confirmedByEmail is string && data.confirmedByEmail.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Connection check doc
     match /test/connection {
       allow get: if isSignedIn();
@@ -370,6 +423,33 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['reasonOrRule', 'expectedValue', 'updatedAt']);
       allow delete: if isValidId(logId) && isApprovedTeamMember();
+    }
+
+    // Shared confirmed discrepancy rules across all customers
+    match /confirmedDiscrepancyRules/{ruleId} {
+      allow get: if isValidId(ruleId) && isApprovedTeamMember();
+      allow list: if isApprovedTeamMember();
+      allow create: if isApprovedTeamMember()
+        && isValidId(ruleId)
+        && isValidConfirmedRule(incoming(), ruleId)
+        && incoming().confirmedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedTeamMember()
+        && isValidId(ruleId)
+        && isValidConfirmedRule(incoming(), ruleId)
+        && incoming().confirmedByUid == existing().confirmedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'suggestedRule',
+          'sourceMkh',
+          'sourceCustomerName',
+          'clientConfirmedAt',
+          'confirmedByEmail',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(ruleId) && isApprovedTeamMember();
     }
   }
 }

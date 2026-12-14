@@ -8,6 +8,7 @@ import type {
   BkPreviewCell,
   BkTemplateMeta,
   ColumnMappingItem,
+  ConfirmedDiscrepancyRule,
   CustomerProfile,
   DiagnosticGroupSummary,
   ErrorLogEntry,
@@ -41,6 +42,7 @@ import {
   stripLeadingEquals,
 } from './formulaUtils';
 import { base64ToArrayBuffer, splitMkhAndName } from './excelLearn';
+import { doesMismatchMatchConfirmedRule } from './confirmedRules';
 import {
   loadFullRawSheetData,
   loadRawPreviewTable,
@@ -937,7 +939,10 @@ function extractCleanFormulaSpec(rawFormula: string, dataBiStartRow: number): st
   return null;
 }
 
-export async function runProfileSelfTest(profile: CustomerProfile): Promise<SelfTestResult> {
+export async function runProfileSelfTest(
+  profile: CustomerProfile,
+  confirmedRules: ConfirmedDiscrepancyRule[] = []
+): Promise<SelfTestResult> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(base64ToArrayBuffer(profile.templateWorkbookBase64));
 
@@ -986,6 +991,7 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
 
   const mismatches: SelfTestMismatch[] = [];
   let matchedCount = 0;
+  let confirmedMatchCount = 0;
 
   try {
     for (const snap of profile.selfTestSnapshots) {
@@ -1008,7 +1014,7 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
           unsupportedFunctions: fc?.unsupportedFunctions ?? [],
         });
 
-        mismatches.push({
+        const candidateMismatch: SelfTestMismatch = {
           sheetName: snap.sheetName,
           address: snap.address,
           row: snap.row,
@@ -1019,7 +1025,14 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
           calculatedValue: calcVal,
           diagnosedCause: diag.diagnosedCause,
           suggestedRule: diag.suggestedRule,
-        });
+        };
+
+        if (doesMismatchMatchConfirmedRule(candidateMismatch, confirmedRules)) {
+          matchedCount++;
+          confirmedMatchCount++;
+        } else {
+          mismatches.push(candidateMismatch);
+        }
       }
     }
 
@@ -1027,6 +1040,7 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
     const groupMap = new Map<string, DiagnosticGroupSummary>();
     for (const m of mismatches) {
       const colLetter = colIndexToLetter(m.col);
+      const rawHeader = m.colHeader || colLetter;
       const colLabel = m.colHeader ? `${colLetter} - ${m.colHeader}` : colLetter;
       const groupKey = `${m.sheetName}::${colLetter}::${m.diagnosedCause}`;
       const existing = groupMap.get(groupKey);
@@ -1036,6 +1050,8 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
         groupMap.set(groupKey, {
           groupKey,
           sheetName: m.sheetName,
+          colLetter,
+          colHeader: rawHeader,
           colLabel,
           count: 1,
           sampleAddress: m.address,
@@ -1056,6 +1072,7 @@ export async function runProfileSelfTest(profile: CustomerProfile): Promise<Self
       totalChecked: profile.selfTestSnapshots.length,
       matchedCount,
       mismatchedCount: mismatches.length,
+      confirmedMatchCount,
       unsupportedFunctions: Array.from(unsupportedSet),
       mismatches,
       diagnosticGroups: Array.from(groupMap.values()).sort((a, b) => b.count - a.count),

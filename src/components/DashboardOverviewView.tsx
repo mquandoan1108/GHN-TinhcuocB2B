@@ -8,12 +8,18 @@ import {
   Plus,
   Upload,
 } from 'lucide-react';
-import type { CustomerProfile, ErrorLogEntry } from '../types/domain';
+import type {
+  ConfirmedDiscrepancyRule,
+  CustomerProfile,
+  ErrorLogEntry,
+} from '../types/domain';
 import { formatViNumber } from '../engine/formulaUtils';
+import { computeEffectiveProfileCalibration } from '../engine/confirmedRules';
 
 interface DashboardOverviewViewProps {
   profiles: CustomerProfile[];
   errorLogs: ErrorLogEntry[];
+  confirmedRules?: ConfirmedDiscrepancyRule[];
   onGoToLearn: () => void;
   onOpenBackup: () => void;
   onSelectProfileForTest: (mkh: string) => void;
@@ -41,6 +47,7 @@ interface ProfileAnalyticsRow {
 export function DashboardOverviewView({
   profiles,
   errorLogs,
+  confirmedRules = [],
   onGoToLearn,
   onOpenBackup,
   onSelectProfileForTest,
@@ -71,14 +78,14 @@ export function DashboardOverviewView({
         0
       );
 
-      const totalChecked = p.learningCalibration?.totalChecked ?? 0;
-      const matchedCount = p.learningCalibration?.matchedCount ?? 0;
-      const mismatchedCount = p.learningCalibration?.mismatchedCount ?? 0;
-      const matchRate =
-        totalChecked > 0 ? Math.round((matchedCount / totalChecked) * 1000) / 10 : null;
+      const effective = computeEffectiveProfileCalibration(p, confirmedRules);
+      const totalChecked = effective.totalChecked;
+      const matchedCount = effective.matchedCount;
+      const mismatchedCount = effective.mismatchedCount;
+      const matchRate = effective.matchRate;
 
       const warningCount =
-        p.warnings.length +
+        effective.effectiveWarnings.length +
         p.bkMeta.fixedRangeWarnings.length +
         (inconsistentRowSum > 0 ? 1 : 0);
       const logCount = logCountByMkh.get(p.mkh.trim().toLowerCase()) ?? 0;
@@ -167,7 +174,7 @@ export function DashboardOverviewView({
       bkHybridCount,
       profilesWithAlerts,
     };
-  }, [filteredProfiles, errorLogs]);
+  }, [filteredProfiles, errorLogs, confirmedRules]);
 
   // Chart series: up to 10 profiles sorted by rowsCount desc for readability
   const chartSeries = useMemo(() => {

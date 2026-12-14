@@ -15,8 +15,10 @@ import {
 } from 'firebase/firestore';
 import type {
   BackupPayload,
+  ConfirmedDiscrepancyRule,
   CustomerProfile,
   ErrorLogEntry,
+  LearningCalibrationReport,
   SelfTestCellSnapshot,
 } from '../types/domain';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
@@ -79,6 +81,24 @@ interface CloudErrorLogDoc {
   source: ErrorLogEntry['source'];
   createdByUid: string;
   createdByEmail?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+interface CloudConfirmedRuleDoc {
+  id: string;
+  ruleKey: string;
+  sheetName: string;
+  colLetter: string;
+  colHeader: string;
+  colLabel: string;
+  diagnosedCause: string;
+  suggestedRule: string;
+  sourceMkh: string;
+  sourceCustomerName: string;
+  clientConfirmedAt: string;
+  confirmedByUid: string;
+  confirmedByEmail?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -579,6 +599,53 @@ export async function deleteProfileCloud(mkh: string): Promise<void> {
   }
 }
 
+export async function updateProfileCalibrationCloud(
+  mkh: string,
+  params: {
+    learningCalibration: LearningCalibrationReport;
+    warnings: string[];
+  }
+): Promise<void> {
+  const { uid, email } = requireAuthIdentity();
+  const profileId = mkhToProfileId(mkh);
+  const profilePath = `customerProfiles/${profileId}`;
+
+  const sanitizedCalibration = stripUndefined({
+    ...params.learningCalibration,
+    sampleMismatches: (params.learningCalibration.sampleMismatches ?? []).slice(0, 25),
+  });
+  const sanitizedWarnings = (Array.isArray(params.warnings) ? params.warnings : [])
+    .slice(0, 100)
+    .map((w) => String(w ?? ''));
+
+  try {
+    await updateDoc(doc(db, 'customerProfiles', profileId), {
+      learningCalibration: sanitizedCalibration,
+      warnings: sanitizedWarnings,
+      updatedByUid: uid,
+      ...(email ? { updatedByEmail: email } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  }
+
+  try {
+    const localList = await getLocalProfiles();
+    const existing = localList.find((p) => p.mkh === mkh);
+    if (existing) {
+      await saveLocalProfile({
+        ...existing,
+        learningCalibration: sanitizedCalibration,
+        warnings: sanitizedWarnings,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  } catch {
+    // ignore local cache update errors
+  }
+}
+
 function buildSanitizedErrorLog(entry: ErrorLogEntry, logId: string, uid: string, email?: string) {
   const source: ErrorLogEntry['source'] =
     entry.source === 'self_test' || entry.source === 'export_audit' || entry.source === 'manual'
@@ -833,16 +900,164 @@ export async function ensureDefaultGlobalRulesCloud(
   }
 }
 
+function sanitizeConfirmedRuleId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (/^[a-zA-Z0-9_\-]+$/.test(trimmed) && trimmed.length >= 1 && trimmed.length <= 128) {
+    return trimmed;
+  }
+  return `conf_${hash128Hex(trimmed || String(Date.now()))}`;
+}
+
+function buildSanitizedConfirmedRule(
+  rule: ConfirmedDiscrepancyRule,
+  ruleId: string,
+  uid: string,
+  email?: string
+) {
+  const sheetName = (rule.sheetName || 'DATA BI').trim().slice(0, 120) || 'DATA BI';
+  const colLetter = (rule.colLetter || 'A').trim().toUpperCase().slice(0, 16) || 'A';
+  const colHeader = (rule.colHeader || colLetter).trim().slice(0, 200) || colLetter;
+  const colLabel = (rule.colLabel || `${colLetter} - ${colHeader}`).trim().slice(0, 220) || colLetter;
+  const diagnosedCause =
+    (rule.diagnosedCause || 'Chênh lệch đã xác nhận').trim().slice(0, 500) ||
+    'Chênh lệch đã xác nhận';
+  const suggestedRule =
+    (rule.suggestedRule || 'Đã xác nhận kết quả tính toán là đúng.').trim().slice(0, 1000) ||
+    'Đã xác nhận kết quả tính toán là đúng.';
+  const ruleKey =
+    (rule.ruleKey || `${colHeader}::${diagnosedCause}`).trim().slice(0, 300) || ruleId;
+  const sourceMkh = (rule.sourceMkh || 'TOÀN HỆ THỐNG').trim().slice(0, 120) || 'TOÀN HỆ THỐNG';
+  const sourceCustomerName =
+    (rule.sourceCustomerName || sourceMkh).trim().slice(0, 250) || sourceMkh;
+  const clientConfirmedAt = (rule.confirmedAt || new Date().toISOString()).slice(0, 64);
+
+  return {
+    id: ruleId,
+    ruleKey,
+    sheetName,
+    colLetter,
+    colHeader,
+    colLabel,
+    diagnosedCause,
+    suggestedRule,
+    sourceMkh,
+    sourceCustomerName,
+    clientConfirmedAt,
+    confirmedByUid: uid,
+    ...(email ? { confirmedByEmail: email } : {}),
+  };
+}
+
+export async function getAllConfirmedRulesCloud(): Promise<ConfirmedDiscrepancyRule[]> {
+  const path = 'confirmedDiscrepancyRules';
+  let loaded: ConfirmedDiscrepancyRule[] = [];
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(500)));
+    loaded = snap.docs.map((d) => {
+      const data = d.data() as CloudConfirmedRuleDoc;
+      return {
+        id: data.id ?? d.id,
+        ruleKey: data.ruleKey,
+        sheetName: data.sheetName,
+        colLetter: data.colLetter,
+        colHeader: data.colHeader,
+        colLabel: data.colLabel,
+        diagnosedCause: data.diagnosedCause,
+        suggestedRule: data.suggestedRule,
+        sourceMkh: data.sourceMkh,
+        sourceCustomerName: data.sourceCustomerName,
+        confirmedAt:
+          data.clientConfirmedAt || timestampToIso(data.createdAt, new Date().toISOString()),
+        ...(data.confirmedByEmail ? { confirmedByEmail: data.confirmedByEmail } : {}),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+  return loaded.sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
+}
+
+export async function saveConfirmedRulesBatchCloud(
+  rules: ConfirmedDiscrepancyRule[]
+): Promise<{ addedCount: number; updatedCount: number }> {
+  if (rules.length === 0) return { addedCount: 0, updatedCount: 0 };
+  const { uid, email } = requireAuthIdentity();
+
+  const existing = await getAllConfirmedRulesCloud();
+  const existingById = new Map(existing.map((r) => [r.id, r]));
+  const existingByKey = new Map(existing.map((r) => [r.ruleKey, r]));
+
+  const dedupedToWrite = new Map<string, { rule: ConfirmedDiscrepancyRule; isUpdate: boolean }>();
+  for (const r of rules) {
+    const existingKeyMatch = existingByKey.get(r.ruleKey);
+    const id = existingKeyMatch?.id ?? sanitizeConfirmedRuleId(r.id);
+    const isUpdate = existingById.has(id);
+    dedupedToWrite.set(id, { rule: { ...r, id }, isUpdate });
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  const items = Array.from(dedupedToWrite.entries());
+  const BATCH_LIMIT = 400;
+
+  try {
+    for (let i = 0; i < items.length; i += BATCH_LIMIT) {
+      const slice = items.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(db);
+      for (const [id, entry] of slice) {
+        const ref = doc(db, 'confirmedDiscrepancyRules', id);
+        const sanitized = buildSanitizedConfirmedRule(entry.rule, id, uid, email);
+        if (entry.isUpdate) {
+          batch.update(ref, {
+            suggestedRule: sanitized.suggestedRule,
+            sourceMkh: sanitized.sourceMkh,
+            sourceCustomerName: sanitized.sourceCustomerName,
+            clientConfirmedAt: sanitized.clientConfirmedAt,
+            ...(email ? { confirmedByEmail: email } : {}),
+            updatedAt: serverTimestamp(),
+          });
+          updatedCount++;
+        } else {
+          batch.set(ref, {
+            ...sanitized,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          addedCount++;
+        }
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'confirmedDiscrepancyRules');
+  }
+
+  return { addedCount, updatedCount };
+}
+
+export async function deleteConfirmedRuleCloud(ruleId: string): Promise<void> {
+  requireAuthIdentity();
+  const cleanId = sanitizeConfirmedRuleId(ruleId);
+  const path = `confirmedDiscrepancyRules/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'confirmedDiscrepancyRules', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function exportFullBackupCloud(): Promise<BackupPayload> {
-  const [profiles, errorLogs] = await Promise.all([
+  const [profiles, errorLogs, confirmedRules] = await Promise.all([
     getAllProfilesCloud(),
     getAllErrorLogsCloud(),
+    getAllConfirmedRulesCloud(),
   ]);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
     profiles,
     errorLogs,
+    confirmedRules,
   };
 }
 
@@ -871,6 +1086,13 @@ export async function importFullBackupCloud(
   if (logsToWrite.length > 0) {
     const res = await saveErrorLogsBatchCloud(logsToWrite);
     importedLogs = res.addedCount;
+  }
+
+  const rulesToWrite = (payload.confirmedRules ?? []).filter(
+    (r) => r && typeof r.id === 'string' && typeof r.diagnosedCause === 'string'
+  );
+  if (rulesToWrite.length > 0) {
+    await saveConfirmedRulesBatchCloud(rulesToWrite);
   }
 
   return {

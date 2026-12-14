@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCheck,
   CheckCircle2,
   Download,
   Edit3,
@@ -9,20 +10,35 @@ import {
   Upload,
   Flag,
 } from 'lucide-react';
-import type { CustomerProfile, ErrorLogEntry, SelfTestResult } from '../types/domain';
+import type {
+  ConfirmedDiscrepancyRule,
+  CustomerProfile,
+  ErrorLogEntry,
+  SelfTestResult,
+} from '../types/domain';
 import {
+  deleteConfirmedRuleCloud,
   deleteProfileCloud as deleteProfile,
   importFullBackupCloud as importFullBackup,
   renameProfileCloud as renameProfile,
+  saveConfirmedRulesBatchCloud,
   saveErrorLogsBatchCloud as saveErrorLogsBatch,
+  updateProfileCalibrationCloud,
 } from '../storage/cloudStorage';
 import { runProfileSelfTest } from '../engine/excelExport';
-import { describeCalcConfigVi } from '../engine/formulaEngine';
+import { DEFAULT_CALC_CONFIG, describeCalcConfigVi } from '../engine/formulaEngine';
+import {
+  buildConfirmedRuleFromDiagnosticGroup,
+  doesMismatchMatchConfirmedRule,
+  isCalibrationMismatchWarning,
+} from '../engine/confirmedRules';
+import { useAuth } from '../contexts/AuthContext';
 import { formatViNumber, isDashOrEmptyValue } from '../engine/formulaUtils';
 import { downloadJsonFile, formatViDateTime } from '../utils/download';
 
 interface ProfilesSelfTestViewProps {
   profiles: CustomerProfile[];
+  confirmedRules?: ConfirmedDiscrepancyRule[];
   selectedMkh: string | null;
   onSelectMkh: (mkh: string | null) => void;
   onRefresh: () => Promise<void>;
@@ -32,12 +48,14 @@ interface ProfilesSelfTestViewProps {
 
 export function ProfilesSelfTestView({
   profiles,
+  confirmedRules = [],
   selectedMkh,
   onSelectMkh,
   onRefresh,
   onGoToLearn,
   onLogDiscrepancy,
 }: ProfilesSelfTestViewProps) {
+  const { user } = useAuth();
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const activeProfile =
     profiles.find((p) => p.mkh === selectedMkh) ?? profiles[0] ?? null;
@@ -51,6 +69,8 @@ export function ProfilesSelfTestView({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(new Set());
   const [isSavingBatch, setIsSavingBatch] = useState(false);
+  const [isConfirmingBatch, setIsConfirmingBatch] = useState(false);
+  const [deletingRuleId, setDeletingRuleId] = useState<string | null>(null);
   const [batchSaveMsg, setBatchSaveMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
@@ -83,7 +103,7 @@ export function ProfilesSelfTestView({
     setBatchSaveMsg(null);
     setTestResult(null);
     try {
-      const res = await runProfileSelfTest(p);
+      const res = await runProfileSelfTest(p, confirmedRules);
       setTestResult(res);
       setSelectedGroupKeys(new Set(res.diagnosticGroups.map((g) => g.groupKey)));
     } catch (err) {
@@ -164,6 +184,119 @@ export function ProfilesSelfTestView({
       });
     } finally {
       setIsSavingBatch(false);
+    }
+  }
+
+  async function handleConfirmBatchCorrect() {
+    if (!testResult || !activeProfile) return;
+    const selectedGroups = testResult.diagnosticGroups.filter((g) =>
+      selectedGroupKeys.has(g.groupKey)
+    );
+    if (selectedGroups.length === 0) {
+      setBatchSaveMsg({
+        type: 'err',
+        text: 'Vui lòng chọn ít nhất 1 nhóm chênh lệch để xác nhận đúng.',
+      });
+      return;
+    }
+
+    setIsConfirmingBatch(true);
+    setBatchSaveMsg(null);
+    try {
+      const rulesToSave = selectedGroups.map((g) =>
+        buildConfirmedRuleFromDiagnosticGroup(
+          g,
+          { mkh: activeProfile.mkh, customerName: activeProfile.customerName },
+          user?.email ?? undefined
+        )
+      );
+
+      await saveConfirmedRulesBatchCloud(rulesToSave);
+
+      const remainingMismatches = testResult.mismatches.filter(
+        (m) => !doesMismatchMatchConfirmedRule(m, rulesToSave)
+      );
+      const newlyConfirmedCells = testResult.mismatches.length - remainingMismatches.length;
+      const newMatchedCount = testResult.matchedCount + newlyConfirmedCells;
+      const newMismatchedCount = remainingMismatches.length;
+      const newConfirmedMatchCount = (testResult.confirmedMatchCount ?? 0) + newlyConfirmedCells;
+      const remainingGroups = testResult.diagnosticGroups.filter(
+        (g) => !selectedGroupKeys.has(g.groupKey)
+      );
+
+      const updatedWarnings =
+        newMismatchedCount === 0
+          ? activeProfile.warnings.filter((w) => !isCalibrationMismatchWarning(w))
+          : activeProfile.warnings;
+
+      await updateProfileCalibrationCloud(activeProfile.mkh, {
+        learningCalibration: {
+          totalChecked: testResult.totalChecked,
+          matchedCount: newMatchedCount,
+          mismatchedCount: newMismatchedCount,
+          usedAutoCalibration: activeProfile.learningCalibration?.usedAutoCalibration ?? false,
+          appliedConfigLabel: describeCalcConfigVi(
+            activeProfile.calcConfig ?? DEFAULT_CALC_CONFIG
+          ),
+          sampleMismatches: remainingMismatches.slice(0, 25),
+        },
+        warnings: updatedWarnings,
+      });
+
+      setTestResult({
+        ...testResult,
+        matchedCount: newMatchedCount,
+        mismatchedCount: newMismatchedCount,
+        confirmedMatchCount: newConfirmedMatchCount,
+        mismatches: remainingMismatches,
+        diagnosticGroups: remainingGroups,
+      });
+      setSelectedGroupKeys(new Set(remainingGroups.map((g) => g.groupKey)));
+
+      const matchPct =
+        testResult.totalChecked > 0
+          ? Math.round((newMatchedCount / testResult.totalChecked) * 1000) / 10
+          : 100;
+
+      setStatusMsg({
+        type: 'ok',
+        text: `Đã xác nhận đúng ${selectedGroups.length} nhóm (${formatViNumber(newlyConfirmedCells)} ô) làm quy tắc chung cho mọi khách hàng. Độ tương thích hồ sơ ${activeProfile.mkh} hiện đạt ${matchPct}%.`,
+      });
+      setBatchSaveMsg({
+        type: 'ok',
+        text: `Đã lưu quy tắc xác nhận đúng và gỡ cảnh báo lệch cho ${formatViNumber(newlyConfirmedCells)} ô.`,
+      });
+
+      await onRefresh();
+    } catch (err) {
+      setBatchSaveMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Không thể lưu xác nhận đúng cho các mục đã chọn.',
+      });
+    } finally {
+      setIsConfirmingBatch(false);
+    }
+  }
+
+  async function handleDeleteConfirmedRule(ruleId: string) {
+    setDeletingRuleId(ruleId);
+    try {
+      await deleteConfirmedRuleCloud(ruleId);
+      await onRefresh();
+      setStatusMsg({
+        type: 'ok',
+        text: 'Đã gỡ quy tắc xác nhận chung. Bạn có thể chạy lại Tự kiểm tra để đối soát theo mặc định.',
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể gỡ quy tắc xác nhận.',
+      });
+    } finally {
+      setDeletingRuleId(null);
     }
   }
 
@@ -471,7 +604,11 @@ export function ProfilesSelfTestView({
                 <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
                   <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
                   <span>
-                    Khớp 100% ({formatViNumber(testResult.matchedCount)}/{formatViNumber(testResult.totalChecked)} ô công thức ở DATA BI và BK cho kết quả giống hệt file gốc).
+                    Khớp 100% ({formatViNumber(testResult.matchedCount)}/{formatViNumber(testResult.totalChecked)} ô công thức ở DATA BI và BK đạt chuẩn
+                    {(testResult.confirmedMatchCount ?? 0) > 0
+                      ? `, gồm ${formatViNumber(testResult.confirmedMatchCount ?? 0)} ô đã xác nhận đúng theo quy tắc chung`
+                      : ' giống hệt file gốc'}
+                    ).
                   </span>
                 </div>
               ) : (
@@ -481,10 +618,10 @@ export function ProfilesSelfTestView({
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#FED7AA] pb-3">
                         <div>
                           <h3 className="text-sm font-bold text-[#0F172A]">
-                            Chẩn đoán tự động & Ghi hàng loạt vào Nhật ký sai sót ({testResult.diagnosticGroups.length} nhóm)
+                            Chẩn đoán tự động & Xử lý chênh lệch ({testResult.diagnosticGroups.length} nhóm)
                           </h3>
                           <p className="mt-0.5 text-xs text-[#64748B]">
-                            Hệ thống tự gom nhóm nguyên nhân lệch giữa file gốc và app tính để bạn lưu nhanh vào Nhật ký, tránh lặp lại ở các kỳ sau.
+                            Tick chọn các nhóm bên dưới để xác nhận kết quả tính là đúng (áp dụng chung cho mọi khách hàng & tăng độ tương thích) hoặc ghi vào Nhật ký sai sót.
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -508,14 +645,33 @@ export function ProfilesSelfTestView({
                           </button>
                           <button
                             type="button"
+                            onClick={handleConfirmBatchCorrect}
+                            disabled={
+                              isConfirmingBatch ||
+                              isSavingBatch ||
+                              selectedGroupKeys.size === 0
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#16A34A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                          >
+                            <CheckCheck className="h-3.5 w-3.5" />
+                            {isConfirmingBatch
+                              ? 'Đang xác nhận...'
+                              : `Xác nhận đúng (${selectedGroupKeys.size})`}
+                          </button>
+                          <button
+                            type="button"
                             onClick={handleSaveBatchDiagnostics}
-                            disabled={isSavingBatch || selectedGroupKeys.size === 0}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#004A70] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#003856] disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={
+                              isSavingBatch ||
+                              isConfirmingBatch ||
+                              selectedGroupKeys.size === 0
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#004A70] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#003856] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
                           >
                             <Flag className="h-3.5 w-3.5" />
                             {isSavingBatch
                               ? 'Đang ghi...'
-                              : `Ghi các mục đã chọn vào Nhật ký (${selectedGroupKeys.size})`}
+                              : `Ghi Nhật ký (${selectedGroupKeys.size})`}
                           </button>
                         </div>
                       </div>
@@ -723,6 +879,67 @@ export function ProfilesSelfTestView({
                         </td>
                         <td className="max-w-sm px-3 py-2.5 text-[#334155]">
                           {fc.vietnameseExplanation}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Active Global Confirmed Rules */}
+          {confirmedRules.length > 0 && (
+            <div className="ghn-card p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5ECF2] pb-3.5">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[#004A70]">
+                    Quy tắc xác nhận đúng áp dụng chung ({confirmedRules.length})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Các nhóm đối chiếu này đã được xác nhận kết quả là đúng và tự động bỏ qua cảnh báo lệch cho toàn bộ khách hàng.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 overflow-x-auto rounded-xl border border-[#E5ECF2]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
+                      <th className="px-3 py-2.5">Sheet · Cột</th>
+                      <th className="px-3 py-2.5">Nguyên nhân chênh lệch đã xác nhận</th>
+                      <th className="px-3 py-2.5">Mẫu khởi tạo</th>
+                      <th className="px-3 py-2.5">Ngày xác nhận</th>
+                      <th className="px-3 py-2.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F5F9]">
+                    {confirmedRules.map((rule) => (
+                      <tr key={rule.id} className="hover:bg-[#F7F9FB]">
+                        <td className="px-3 py-2.5">
+                          <div className="font-medium text-[#004A70]">{rule.colLabel}</div>
+                          <div className="text-[#64748B]">{rule.sheetName}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-[#0F172A]">
+                          <div className="font-medium">{rule.diagnosedCause}</div>
+                          <div className="mt-0.5 text-[#64748B]">{rule.suggestedRule}</div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[#475569]">
+                          {rule.sourceMkh}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-[#64748B] tabular-nums-mono">
+                          {formatViDateTime(rule.confirmedAt)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={deletingRuleId === rule.id}
+                            onClick={() => void handleDeleteConfirmedRule(rule.id)}
+                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            {deletingRuleId === rule.id ? 'Đang gỡ...' : 'Gỡ quy tắc'}
+                          </button>
                         </td>
                       </tr>
                     ))}

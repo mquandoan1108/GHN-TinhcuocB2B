@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import type {
   BkDetailRowFormula,
   BkTemplateMeta,
+  ConfirmedDiscrepancyRule,
   CustomerProfile,
   EngineCalcConfig,
   FormulaColumnSpec,
@@ -36,6 +37,7 @@ import {
   shiftFormula,
   stripStringLiterals,
 } from './formulaUtils';
+import { doesMismatchMatchConfirmedRule } from './confirmedRules';
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -364,6 +366,7 @@ export interface AnalyzeOptions {
   mkhColIndex: number;
   nameColIndex: number;
   splitRule: SplitRule;
+  confirmedRules?: ConfirmedDiscrepancyRule[];
 }
 
 export async function analyzeCustomerProfile(
@@ -660,6 +663,7 @@ export async function analyzeCustomerProfile(
     dataBiSheetName: options.dataBiSheetName,
     formulaColumns,
     selfTestSnapshots,
+    confirmedRules: options.confirmedRules ?? [],
   });
 
   if (learningCalibration.totalChecked > 0 && learningCalibration.mismatchedCount > 0) {
@@ -703,11 +707,19 @@ function calibrateWorkbookEngine(params: {
   dataBiSheetName: string;
   formulaColumns: FormulaColumnSpec[];
   selfTestSnapshots: SelfTestCellSnapshot[];
+  confirmedRules?: ConfirmedDiscrepancyRule[];
 }): {
   calcConfig: EngineCalcConfig;
   learningCalibration: LearningCalibrationReport;
 } {
-  const { wb, date1904, dataBiSheetName, formulaColumns, selfTestSnapshots } = params;
+  const {
+    wb,
+    date1904,
+    dataBiSheetName,
+    formulaColumns,
+    selfTestSnapshots,
+    confirmedRules = [],
+  } = params;
 
   if (selfTestSnapshots.length === 0) {
     return {
@@ -756,7 +768,7 @@ function calibrateWorkbookEngine(params: {
         const expVal = snap.expectedValue;
         if (isCellValueMatch(expVal, calcVal)) {
           matched++;
-        } else if (mismatches.length < 50 || idx === 0 || matched > bestMatchedCount) {
+        } else {
           const fc = snap.sheetName === dataBiSheetName ? fcByCol.get(snap.col) : undefined;
           const isInconsistentRow = Boolean(
             fc && fc.inconsistentRows.some((ir) => ir.rowNumber === snap.row)
@@ -768,7 +780,7 @@ function calibrateWorkbookEngine(params: {
             isInconsistentColumn: isInconsistentRow,
             unsupportedFunctions: fc?.unsupportedFunctions ?? [],
           });
-          mismatches.push({
+          const candidateMismatch: SelfTestMismatch = {
             sheetName: snap.sheetName,
             address: snap.address,
             row: snap.row,
@@ -779,7 +791,12 @@ function calibrateWorkbookEngine(params: {
             calculatedValue: calcVal,
             diagnosedCause: diag.diagnosedCause,
             suggestedRule: diag.suggestedRule,
-          });
+          };
+          if (doesMismatchMatchConfirmedRule(candidateMismatch, confirmedRules)) {
+            matched++;
+          } else if (mismatches.length < 50 || idx === 0 || matched > bestMatchedCount) {
+            mismatches.push(candidateMismatch);
+          }
         }
       }
     } finally {

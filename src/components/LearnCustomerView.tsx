@@ -7,7 +7,12 @@ import {
   ChevronRight,
   RotateCcw,
 } from 'lucide-react';
-import type { CustomerProfile, SplitRule, WorkbookPreview } from '../types/domain';
+import type {
+  ConfirmedDiscrepancyRule,
+  CustomerProfile,
+  SplitRule,
+  WorkbookPreview,
+} from '../types/domain';
 import {
   analyzeCustomerProfile,
   getSheetHeaderPreview,
@@ -19,12 +24,14 @@ import { formatViNumber, isDashOrEmptyValue } from '../engine/formulaUtils';
 
 interface LearnCustomerViewProps {
   existingProfiles: CustomerProfile[];
+  confirmedRules?: ConfirmedDiscrepancyRule[];
   onProfileSaved: (profile: CustomerProfile) => Promise<void>;
   onGoToProfiles: () => void;
 }
 
 export function LearnCustomerView({
   existingProfiles,
+  confirmedRules = [],
   onProfileSaved,
   onGoToProfiles,
 }: LearnCustomerViewProps) {
@@ -164,6 +171,7 @@ export function LearnCustomerView({
         mkhColIndex,
         nameColIndex: isCombinedCol ? mkhColIndex : nameColIndex,
         splitRule,
+        confirmedRules,
       });
       setLearnedDraft(profile);
     } catch (err) {

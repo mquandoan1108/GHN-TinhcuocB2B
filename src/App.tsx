@@ -14,9 +14,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CustomerProfile, ErrorLogEntry } from './types/domain';
+import type { ConfirmedDiscrepancyRule, CustomerProfile, ErrorLogEntry } from './types/domain';
 import {
   ensureDefaultGlobalRulesCloud,
+  getAllConfirmedRulesCloud,
   getAllErrorLogsCloud,
   getAllProfilesCloud,
   syncLocalDataToCloudOnLogin,
@@ -37,6 +38,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [profiles, setProfiles] = useState<CustomerProfile[]>([]);
   const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
+  const [confirmedRules, setConfirmedRules] = useState<ConfirmedDiscrepancyRule[]>([]);
   const [selectedProfileMkh, setSelectedProfileMkh] = useState<string | null>(null);
   const [logPrefill, setLogPrefill] = useState<Partial<ErrorLogEntry> | null>(null);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
@@ -61,12 +63,14 @@ export default function App() {
       }
       const initialLogs = await getAllErrorLogsCloud();
       await ensureDefaultGlobalRulesCloud(initialLogs);
-      const [loadedProfiles, loadedLogs] = await Promise.all([
+      const [loadedProfiles, loadedLogs, loadedConfirmedRules] = await Promise.all([
         getAllProfilesCloud(),
         getAllErrorLogsCloud(),
+        getAllConfirmedRulesCloud(),
       ]);
       setProfiles(loadedProfiles);
       setErrorLogs(loadedLogs);
+      setConfirmedRules(loadedConfirmedRules);
       setDbError(null);
       if (!initialLoaded && loadedProfiles.length > 0) {
         setSelectedProfileMkh(loadedProfiles[0].mkh);
@@ -437,6 +441,7 @@ export default function App() {
             <DashboardOverviewView
               profiles={profiles}
               errorLogs={errorLogs}
+              confirmedRules={confirmedRules}
               onGoToLearn={() => handleNavigate('learn')}
               onOpenBackup={() => setIsBackupOpen(true)}
               onSelectProfileForTest={(mkh) => {
@@ -449,6 +454,7 @@ export default function App() {
           {activeTab === 'learn' && (
             <LearnCustomerView
               existingProfiles={profiles}
+              confirmedRules={confirmedRules}
               onProfileSaved={async (saved) => {
                 setSelectedProfileMkh(saved.mkh);
                 await loadAllData();
@@ -470,6 +476,7 @@ export default function App() {
           {activeTab === 'profiles' && (
             <ProfilesSelfTestView
               profiles={profiles}
+              confirmedRules={confirmedRules}
               selectedMkh={selectedProfileMkh}
               onSelectMkh={setSelectedProfileMkh}
               onRefresh={loadAllData}
