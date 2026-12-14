@@ -1,7 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { Download, Plus, Search, Trash2, Upload, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { CustomerProfile, ErrorLogEntry } from '../types/domain';
-import { deleteErrorLog, saveErrorLog, importFullBackup } from '../storage/indexedDb';
+import {
+  deleteErrorLogCloud as deleteErrorLog,
+  saveErrorLogCloud as saveErrorLog,
+  importFullBackupCloud as importFullBackup,
+} from '../storage/cloudStorage';
 import { downloadJsonFile, formatViDateTime } from '../utils/download';
 
 interface ErrorLogViewProps {
@@ -31,7 +35,6 @@ export function ErrorLogView({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Sync customerName when selecting known MKH
   function handleMkhChange(val: string) {
     setMkh(val);
     const found = profiles.find((p) => p.mkh.toLowerCase() === val.trim().toLowerCase());
@@ -131,14 +134,16 @@ export function ErrorLogView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#0F172A]">Nhật ký sai sót đối soát</h1>
-          <p className="mt-1 text-sm text-[#475569]">
-            Lưu lại các sai lệch công thức hoặc rule tính cước theo từng MKH. Hệ thống tự đối chiếu và cảnh báo mỗi khi xuất bảng kê cho khách hàng đó.
+          <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-[#004A70]">
+            Nhật ký sai sót đối soát
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Lưu lại các sai lệch công thức hoặc rule tính cước theo từng MKH để hệ thống tự cảnh báo ở các kỳ sau.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -149,30 +154,32 @@ export function ErrorLogView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-medium text-[#0F172A] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E5ECF2] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] hover:bg-[#F7F9FB] transition-colors whitespace-nowrap shrink-0"
           >
-            <Upload className="h-4 w-4" />
+            <Upload className="h-4 w-4 text-[#004A70]" />
             Nhập JSON
           </button>
           <button
             type="button"
             onClick={handleExportJson}
             disabled={errorLogs.length === 0}
-            className="inline-flex items-center gap-2 border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-medium text-[#0F172A] hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E5ECF2] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] hover:bg-[#F7F9FB] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 text-[#004A70]" />
             Xuất JSON
           </button>
         </div>
       </div>
 
       {/* Form ghi nhận sai sót */}
-      <form onSubmit={handleSubmit} className="border border-[#E2E8F0] bg-white p-5">
-        <h2 className="text-base font-semibold text-[#0F172A]">Ghi nhận sai sót mới</h2>
+      <form onSubmit={handleSubmit} className="ghn-card p-5 sm:p-6">
+        <h2 className="font-display text-base font-semibold text-[#0F172A]">
+          Ghi nhận sai sót mới
+        </h2>
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
             <label className="block text-xs font-medium text-[#475569]">
-              Mã khách hàng (MKH) <span className="text-[#DC2626]">*</span>
+              Mã khách hàng (MKH) <span className="text-[#F26522]">*</span>
             </label>
             <input
               type="text"
@@ -180,7 +187,7 @@ export function ErrorLogView({
               value={mkh}
               onChange={(e) => handleMkhChange(e.target.value)}
               placeholder="Ví dụ: KH001"
-              className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
             />
             <datalist id="known-mkh-list">
               {profiles.map((p) => (
@@ -197,7 +204,7 @@ export function ErrorLogView({
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="Tên khách hàng"
-              className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -208,19 +215,19 @@ export function ErrorLogView({
                 value={sheetName}
                 onChange={(e) => setSheetName(e.target.value)}
                 placeholder="DATA BI / BK"
-                className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-[#475569]">
-                Cột / Ô <span className="text-[#DC2626]">*</span>
+                Cột / Ô <span className="text-[#F26522]">*</span>
               </label>
               <input
                 type="text"
                 value={cellOrColumn}
                 onChange={(e) => setCellOrColumn(e.target.value)}
-                placeholder="Ví dụ: AP12 / Cột AQ"
-                className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                placeholder="VD: AP12"
+                className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
               />
             </div>
           </div>
@@ -232,7 +239,7 @@ export function ErrorLogView({
               value={calculatedValue}
               onChange={(e) => setCalculatedValue(e.target.value)}
               placeholder="Ví dụ: #N/A hoặc 1.250.000"
-              className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
             />
           </div>
           <div>
@@ -242,24 +249,24 @@ export function ErrorLogView({
               value={expectedValue}
               onChange={(e) => setExpectedValue(e.target.value)}
               placeholder="Ví dụ: 1.400.000"
-              className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-[#475569]">
-              Nguyên nhân hoặc rule cần sửa <span className="text-[#DC2626]">*</span>
+              Nguyên nhân hoặc rule cần sửa <span className="text-[#F26522]">*</span>
             </label>
             <input
               type="text"
               value={reasonOrRule}
               onChange={(e) => setReasonOrRule(e.target.value)}
-              placeholder="Ví dụ: Tuyến mới chưa có trong sheet route, hoặc công thức thiếu $"
-              className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              placeholder="Ví dụ: Tuyến mới chưa có trong sheet route..."
+              className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
             />
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           {feedback ? (
             <div
               className={`flex items-center gap-2 text-sm ${
@@ -278,7 +285,7 @@ export function ErrorLogView({
           )}
           <button
             type="submit"
-            className="inline-flex items-center gap-2 bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#004A70] px-5 py-2 text-sm font-medium text-white hover:bg-[#003856] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
             Lưu vào nhật ký
@@ -287,25 +294,25 @@ export function ErrorLogView({
       </form>
 
       {/* Danh sách nhật ký */}
-      <div className="border border-[#E2E8F0] bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
-          <div className="text-sm font-semibold text-[#0F172A]">
+      <div className="ghn-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5ECF2] px-5 py-4">
+          <div className="font-display text-sm font-semibold text-[#0F172A]">
             Lịch sử sai sót đã ghi nhận ({filteredLogs.length})
           </div>
-          <div className="relative w-full max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#64748B]" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Tìm theo MKH, tên khách, cột, nguyên nhân..."
-              className="w-full border border-[#CBD5E1] bg-[#F8FAFC] py-1.5 pl-9 pr-3 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              placeholder="Tìm theo MKH, tên khách, cột..."
+              className="ghn-input min-h-[40px] w-full bg-[#F7F9FB] py-2 pl-9 pr-3 text-sm focus:bg-white"
             />
           </div>
         </div>
 
         {filteredLogs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-[#475569]">
+          <div className="p-10 text-center text-sm text-[#64748B]">
             {errorLogs.length === 0
               ? 'Chưa có sai sót nào được ghi nhận. Khi phát hiện kết quả lệch ở bước Tự kiểm tra hoặc Xuất bảng kê, bạn có thể đánh dấu lưu tại đây.'
               : 'Không tìm thấy dòng nhật ký nào khớp từ khóa tìm kiếm.'}
@@ -314,32 +321,36 @@ export function ErrorLogView({
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#475569]">
-                  <th className="px-4 py-2.5">Ngày ghi</th>
-                  <th className="px-4 py-2.5">Khách hàng</th>
-                  <th className="px-4 py-2.5">Sheet / Ô-Cột</th>
-                  <th className="px-4 py-2.5 text-right">App tính</th>
-                  <th className="px-4 py-2.5 text-right">Giá trị đúng</th>
-                  <th className="px-4 py-2.5">Nguyên nhân / Rule cần sửa</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
+                <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-xs font-semibold text-[#64748B]">
+                  <th className="px-4 py-3">Ngày ghi</th>
+                  <th className="px-4 py-3">Khách hàng</th>
+                  <th className="px-4 py-3">Sheet / Ô-Cột</th>
+                  <th className="px-4 py-3 text-right">App tính</th>
+                  <th className="px-4 py-3 text-right">Giá trị đúng</th>
+                  <th className="px-4 py-3">Nguyên nhân / Rule cần sửa</th>
+                  <th className="px-4 py-3 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
+              <tbody className="divide-y divide-[#F1F5F9]">
                 {filteredLogs.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-50/70">
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-[#475569] tabular-nums-mono">
+                  <tr key={entry.id} className="hover:bg-[#F7F9FB] transition-colors">
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-[#64748B] tabular-nums-mono">
                       {formatViDateTime(entry.createdAt)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-[#0F172A]">{entry.customerName}</div>
-                      <div className="text-xs text-[#64748B] tabular-nums-mono">{entry.mkh}</div>
+                      <div className="text-xs font-mono text-[#004A70] tabular-nums-mono">
+                        {entry.mkh}
+                      </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs">
                       <span className="text-[#475569]">{entry.sheetName}</span>
                       <span className="mx-1 text-[#94A3B8]">/</span>
-                      <span className="font-mono font-medium text-[#0F172A]">{entry.cellOrColumn}</span>
+                      <span className="font-mono font-medium text-[#0F172A]">
+                        {entry.cellOrColumn}
+                      </span>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-[#DC2626] tabular-nums-mono">
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-[#F26522] tabular-nums-mono">
                       {entry.calculatedValue || '—'}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-[#16A34A] tabular-nums-mono">
@@ -354,14 +365,14 @@ export function ErrorLogView({
                           <button
                             type="button"
                             onClick={() => handleDelete(entry.id)}
-                            className="bg-[#DC2626] px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+                            className="rounded-lg bg-[#DC2626] px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
                           >
                             Xóa
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs text-[#475569]"
+                            className="rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-xs text-[#475569]"
                           >
                             Hủy
                           </button>
@@ -370,7 +381,7 @@ export function ErrorLogView({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(entry.id)}
-                          className="inline-flex items-center gap-1 text-xs text-[#64748B] hover:text-[#DC2626]"
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#64748B] hover:bg-red-50 hover:text-[#DC2626] transition-colors"
                           title="Xóa ghi nhận"
                         >
                           <Trash2 className="h-3.5 w-3.5" />

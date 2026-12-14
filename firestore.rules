@@ -1,0 +1,375 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core identity & validation primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail() && callerEmail() == 'minhquantyt1108@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/allowedMembers/$(callerEmail()))
+        && get(/databases/$(database)/documents/allowedMembers/$(callerEmail())).data.role == 'admin'
+      );
+    }
+
+    function isApprovedTeamMember() {
+      return isBootstrappedAdmin() || (
+        hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/allowedMembers/$(callerEmail()))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 128
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidAllowedMember(data, memberEmail) {
+      return data.keys().hasAll(['email', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'email',
+          'displayName',
+          'role',
+          'addedByUid',
+          'addedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.email is string
+        && data.email == memberEmail
+        && isValidEmailId(data.email)
+        && data.role is string
+        && (data.role == 'admin' || data.role == 'member')
+        && data.addedByUid is string
+        && data.addedByUid.size() >= 1
+        && data.addedByUid.size() <= 128
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('addedByEmail' in data) || (data.addedByEmail is string && data.addedByEmail.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerProfile(data, profileId) {
+      return data.keys().hasAll([
+          'profileId',
+          'mkh',
+          'customerName',
+          'learnedAt',
+          'sourceFileName',
+          'dataBiSheetName',
+          'bkSheetName',
+          'dataBiHeaderRow',
+          'dataBiStartRow',
+          'rawHeaders',
+          'mkhColIndex',
+          'nameColIndex',
+          'splitRule',
+          'formulaColumns',
+          'referenceSheetNames',
+          'bkMeta',
+          'rawRowCountInLearnedFile',
+          'warnings',
+          'chunkCount',
+          'payloadVersion',
+          'createdByUid',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'profileId',
+          'mkh',
+          'customerName',
+          'learnedAt',
+          'sourceFileName',
+          'dataBiSheetName',
+          'bkSheetName',
+          'dataBiHeaderRow',
+          'dataBiStartRow',
+          'rawHeaders',
+          'mkhColIndex',
+          'nameColIndex',
+          'splitRule',
+          'formulaColumns',
+          'referenceSheetNames',
+          'bkMeta',
+          'rawRowCountInLearnedFile',
+          'calcConfig',
+          'learningCalibration',
+          'warnings',
+          'chunkCount',
+          'payloadVersion',
+          'createdByUid',
+          'updatedByUid',
+          'updatedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.profileId is string
+        && data.profileId == profileId
+        && isValidId(data.profileId)
+        && data.mkh is string && data.mkh.size() >= 1 && data.mkh.size() <= 120
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 250
+        && data.learnedAt is string && data.learnedAt.size() >= 1 && data.learnedAt.size() <= 64
+        && data.sourceFileName is string && data.sourceFileName.size() >= 1 && data.sourceFileName.size() <= 260
+        && data.dataBiSheetName is string && data.dataBiSheetName.size() >= 1 && data.dataBiSheetName.size() <= 120
+        && data.bkSheetName is string && data.bkSheetName.size() >= 1 && data.bkSheetName.size() <= 120
+        && data.dataBiHeaderRow is int && data.dataBiHeaderRow >= 1 && data.dataBiHeaderRow <= 5000
+        && data.dataBiStartRow is int && data.dataBiStartRow >= 1 && data.dataBiStartRow <= 5000
+        && isValidStringList(data.rawHeaders, 60)
+        && data.mkhColIndex is int && data.mkhColIndex >= 1 && data.mkhColIndex <= 41
+        && data.nameColIndex is int && data.nameColIndex >= 1 && data.nameColIndex <= 41
+        && data.splitRule is map
+        && data.formulaColumns is list && data.formulaColumns.size() <= 250
+        && (data.formulaColumns.size() == 0 || data.formulaColumns[0] is map)
+        && isValidStringList(data.referenceSheetNames, 60)
+        && data.bkMeta is map
+        && data.rawRowCountInLearnedFile is int && data.rawRowCountInLearnedFile >= 0 && data.rawRowCountInLearnedFile <= 1048576
+        && (!('calcConfig' in data) || data.calcConfig is map)
+        && (!('learningCalibration' in data) || data.learningCalibration is map)
+        && isValidStringList(data.warnings, 100)
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 100
+        && data.payloadVersion is int && data.payloadVersion >= 1 && data.payloadVersion <= 10
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileChunk(data, profileId, chunkId) {
+      return data.keys().hasAll(['profileId', 'index', 'data', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['profileId', 'index', 'data', 'createdByUid', 'createdAt'])
+        && data.profileId is string
+        && data.profileId == profileId
+        && isValidId(profileId)
+        && isValidId(chunkId)
+        && data.index is int && data.index >= 0 && data.index <= 100
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidErrorLog(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'clientCreatedAt',
+          'mkh',
+          'customerName',
+          'sheetName',
+          'cellOrColumn',
+          'calculatedValue',
+          'expectedValue',
+          'reasonOrRule',
+          'source',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientCreatedAt',
+          'mkh',
+          'customerName',
+          'sheetName',
+          'cellOrColumn',
+          'calculatedValue',
+          'expectedValue',
+          'reasonOrRule',
+          'source',
+          'createdByUid',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == logId
+        && isValidId(data.id)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.mkh is string && data.mkh.size() >= 1 && data.mkh.size() <= 120
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 250
+        && data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 120
+        && data.cellOrColumn is string && data.cellOrColumn.size() >= 1 && data.cellOrColumn.size() <= 250
+        && data.calculatedValue is string && data.calculatedValue.size() <= 500
+        && data.expectedValue is string && data.expectedValue.size() <= 500
+        && data.reasonOrRule is string && data.reasonOrRule.size() >= 1 && data.reasonOrRule.size() <= 2000
+        && data.source is string
+        && (data.source == 'self_test' || data.source == 'export_audit' || data.source == 'manual')
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection check doc
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Approved team members (PII-isolated: self-get or admin-only)
+    match /allowedMembers/{memberEmail} {
+      allow get: if isValidEmailId(memberEmail) && (
+        isAdmin() || (hasVerifiedEmail() && callerEmail() == memberEmail)
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidEmailId(memberEmail)
+        && isValidAllowedMember(incoming(), memberEmail)
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmailId(memberEmail)
+        && isValidAllowedMember(incoming(), memberEmail)
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt']);
+      allow delete: if isAdmin() && isValidEmailId(memberEmail);
+    }
+
+    // Shared customer billing profiles
+    match /customerProfiles/{profileId} {
+      allow get: if isValidId(profileId) && isApprovedTeamMember();
+      allow list: if isApprovedTeamMember();
+      allow create: if isApprovedTeamMember()
+        && isValidId(profileId)
+        && isValidCustomerProfile(incoming(), profileId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedTeamMember()
+        && isValidId(profileId)
+        && isValidCustomerProfile(incoming(), profileId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName',
+            'updatedByUid',
+            'updatedByEmail',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName',
+            'learnedAt',
+            'sourceFileName',
+            'dataBiSheetName',
+            'bkSheetName',
+            'dataBiHeaderRow',
+            'dataBiStartRow',
+            'rawHeaders',
+            'mkhColIndex',
+            'nameColIndex',
+            'splitRule',
+            'formulaColumns',
+            'referenceSheetNames',
+            'bkMeta',
+            'rawRowCountInLearnedFile',
+            'calcConfig',
+            'learningCalibration',
+            'warnings',
+            'chunkCount',
+            'payloadVersion',
+            'updatedByUid',
+            'updatedByEmail',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(profileId) && isApprovedTeamMember();
+
+      // Master-gated compressed workbook & self-test snapshot chunks
+      match /chunks/{chunkId} {
+        allow get: if isValidId(profileId)
+          && isValidId(chunkId)
+          && isApprovedTeamMember()
+          && exists(/databases/$(database)/documents/customerProfiles/$(profileId));
+        allow list: if isValidId(profileId)
+          && isApprovedTeamMember()
+          && exists(/databases/$(database)/documents/customerProfiles/$(profileId));
+        allow create: if isApprovedTeamMember()
+          && isValidId(profileId)
+          && isValidId(chunkId)
+          && isValidProfileChunk(incoming(), profileId, chunkId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/customerProfiles/$(profileId)) ||
+            existsAfter(/databases/$(database)/documents/customerProfiles/$(profileId))
+          );
+        allow delete: if isValidId(profileId)
+          && isValidId(chunkId)
+          && isApprovedTeamMember();
+      }
+    }
+
+    // Shared reconciliation error logs
+    match /errorLogs/{logId} {
+      allow get: if isValidId(logId) && isApprovedTeamMember();
+      allow list: if isApprovedTeamMember();
+      allow create: if isApprovedTeamMember()
+        && isValidId(logId)
+        && isValidErrorLog(incoming(), logId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedTeamMember()
+        && isValidId(logId)
+        && isValidErrorLog(incoming(), logId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reasonOrRule', 'expectedValue', 'updatedAt']);
+      allow delete: if isValidId(logId) && isApprovedTeamMember();
+    }
+  }
+}

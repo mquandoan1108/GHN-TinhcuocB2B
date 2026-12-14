@@ -14,7 +14,7 @@ import {
   inspectWorkbookForLearning,
   splitMkhAndName,
 } from '../engine/excelLearn';
-import { saveProfile } from '../storage/indexedDb';
+import { saveProfileCloud as saveProfile } from '../storage/cloudStorage';
 import { formatViNumber, isDashOrEmptyValue } from '../engine/formulaUtils';
 
 interface LearnCustomerViewProps {
@@ -188,7 +188,6 @@ export function LearnCustomerView({
     }
   }
 
-  // Live split preview when combined column is selected
   const splitPreviewSamples = (() => {
     if (!preview || !isCombinedCol || mkhColIndex < 1) return [];
     const cand = preview.headerCandidates.find((c) => c.colIndex === mkhColIndex);
@@ -203,7 +202,6 @@ export function LearnCustomerView({
     ? existingProfiles.find((p) => p.mkh === learnedDraft.mkh)
     : undefined;
 
-  // Check across existing profiles for 1 name -> multiple MKHs
   const crossProfileNameConflicts = learnedDraft
     ? existingProfiles.filter(
         (p) =>
@@ -214,34 +212,36 @@ export function LearnCustomerView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#0F172A]">Học hồ sơ khách hàng mới</h1>
-          <p className="mt-1 text-sm text-[#475569]">
-            Tải lên 1 file Excel tháng trước đã hoàn chỉnh công thức của 1 khách hàng để hệ thống đọc cấu trúc DATA BI (A:AO và từ AP trở đi), các sheet tham chiếu và mẫu bảng kê BK.
+          <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-[#004A70]">
+            Học hồ sơ khách hàng mới
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Tải lên 1 file Excel tháng trước đã hoàn chỉnh công thức để hệ thống đọc cấu trúc DATA BI (A:AO & AP+), sheet tham chiếu và mẫu bảng kê BK.
           </p>
         </div>
         {preview && (
           <button
             type="button"
             onClick={resetAll}
-            className="inline-flex items-center gap-2 border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-medium text-[#0F172A] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E5ECF2] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] hover:bg-[#F7F9FB] transition-colors whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="h-4 w-4" />
+            <RotateCcw className="h-4 w-4 text-[#004A70]" />
             Chọn file khác
           </button>
         )}
       </div>
 
       {errorMsg && (
-        <div className="flex items-start gap-2.5 border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+        <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {savedSuccessMkh && (
-        <div className="flex flex-wrap items-center justify-between gap-4 border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
           <div className="flex items-center gap-2.5">
             <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
             <span>
@@ -251,7 +251,7 @@ export function LearnCustomerView({
           <button
             type="button"
             onClick={onGoToProfiles}
-            className="inline-flex items-center gap-1.5 bg-[#16A34A] px-3.5 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#16A34A] px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
           >
             Xem hồ sơ & Tự kiểm tra
             <ChevronRight className="h-4 w-4" />
@@ -261,12 +261,14 @@ export function LearnCustomerView({
 
       {/* Step 1: Upload file */}
       {!preview && (
-        <div className="border border-dashed border-[#CBD5E1] bg-white p-10 text-center">
-          <FileSpreadsheet className="mx-auto h-10 w-10 text-[#1D4ED8]" />
-          <h2 className="mt-3 text-base font-semibold text-[#0F172A]">
+        <div className="ghn-card border-dashed border-[#CBD5E1] p-8 sm:p-12 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EDF4F8] text-[#004A70]">
+            <FileSpreadsheet className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 font-display text-base font-semibold text-[#0F172A]">
             Chọn file Excel (.xlsx) tháng trước của 1 khách hàng
           </h2>
-          <p className="mx-auto mt-1 max-w-xl text-sm text-[#475569]">
+          <p className="mx-auto mt-1.5 max-w-xl text-sm text-[#64748B]">
             File cần có sheet DATA BI (A:AO là dữ liệu thô, từ AP trở đi là công thức tính cước), các sheet bảng giá/tuyến tham chiếu và sheet mẫu BK.
           </p>
           <input
@@ -280,7 +282,7 @@ export function LearnCustomerView({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={loading}
-            className="mt-5 inline-flex items-center gap-2 bg-[#1D4ED8] px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50 transition-colors"
+            className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] disabled:opacity-50 transition-colors"
           >
             <Upload className="h-4 w-4" />
             {loading ? 'Đang đọc cấu trúc file...' : 'Tải lên file Excel mẫu'}
@@ -291,25 +293,25 @@ export function LearnCustomerView({
       {/* Step 2: Confirm sheets, header row, MKH & Name columns */}
       {preview && !learnedDraft && (
         <div className="space-y-6">
-          <div className="border border-[#E2E8F0] bg-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+          <div className="ghn-card p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5ECF2] pb-3.5">
               <div>
-                <h2 className="text-base font-semibold text-[#0F172A]">
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">
                   01. Xác nhận sheet và dòng tiêu đề DATA BI
                 </h2>
-                <p className="text-xs text-[#475569]">
+                <p className="mt-0.5 text-xs text-[#64748B]">
                   Tệp đang đọc: <span className="font-mono text-[#0F172A]">{preview.fileName}</span> · {preview.sheetNames.length} sheet
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="block text-xs font-medium text-[#475569]">Sheet dữ liệu (DATA BI)</label>
                 <select
                   value={dataBiSheet}
                   onChange={(e) => refreshPreviewRows(e.target.value, headerRow, dataStartRow)}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
                 >
                   {preview.sheetNames.map((name) => (
                     <option key={name} value={name}>
@@ -323,7 +325,7 @@ export function LearnCustomerView({
                 <select
                   value={bkSheet}
                   onChange={(e) => setBkSheet(e.target.value)}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
                 >
                   {preview.sheetNames.map((name) => (
                     <option key={name} value={name}>
@@ -345,7 +347,7 @@ export function LearnCustomerView({
                     const nextH = parseInt(e.target.value, 10) || 1;
                     refreshPreviewRows(dataBiSheet, nextH, Math.max(nextH + 1, dataStartRow));
                   }}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                 />
               </div>
               <div>
@@ -361,18 +363,17 @@ export function LearnCustomerView({
                     const nextS = parseInt(e.target.value, 10) || headerRow + 1;
                     refreshPreviewRows(dataBiSheet, headerRow, nextS);
                   }}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                 />
               </div>
             </div>
 
-            {/* Preview first rows of DATA BI A:AO */}
-            <div className="mt-4">
-              <div className="mb-2 flex items-center justify-between text-xs text-[#475569]">
-                <span>Xem trước các dòng đầu của sheet "{dataBiSheet}" (bấm vào số dòng để chọn làm dòng tiêu đề)</span>
-                <span>Hiển thị tối đa 10 cột đầu để đối chiếu nhanh</span>
+            <div className="mt-5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
+                <span>Xem trước các dòng đầu của sheet "{dataBiSheet}" (bấm vào dòng để chọn tiêu đề)</span>
+                <span>Hiển thị tối đa 12 cột đầu</span>
               </div>
-              <div className="max-h-56 overflow-auto border border-[#E2E8F0]">
+              <div className="max-h-56 overflow-auto rounded-xl border border-[#E5ECF2]">
                 <table className="w-full border-collapse text-left text-xs">
                   <tbody>
                     {preview.previewRows.slice(0, 12).map((r) => {
@@ -382,20 +383,20 @@ export function LearnCustomerView({
                         <tr
                           key={r.rowNumber}
                           onClick={() => refreshPreviewRows(dataBiSheet, r.rowNumber, r.rowNumber + 1)}
-                          className={`cursor-pointer border-b border-[#E2E8F0] ${
+                          className={`cursor-pointer border-b border-[#E5ECF2] ${
                             isHeader
-                              ? 'bg-blue-50 font-semibold text-[#1D4ED8]'
+                              ? 'bg-[#EDF4F8] font-semibold text-[#004A70]'
                               : isStart
                               ? 'bg-emerald-50/70 text-[#0F172A]'
-                              : 'hover:bg-slate-50 text-[#334155]'
+                              : 'hover:bg-[#F7F9FB] text-[#334155]'
                           }`}
                         >
-                          <td className="sticky left-0 border-r border-[#E2E8F0] bg-inherit px-2.5 py-1.5 font-mono whitespace-nowrap">
+                          <td className="sticky left-0 border-r border-[#E5ECF2] bg-inherit px-3 py-2 font-mono whitespace-nowrap">
                             Dòng {r.rowNumber}
                             {isHeader ? ' (Tiêu đề)' : isStart ? ' (Dữ liệu đầu)' : ''}
                           </td>
                           {r.cells.slice(0, 12).map((val, idx) => (
-                            <td key={idx} className="max-w-[160px] truncate border-r border-[#E2E8F0] px-2.5 py-1.5">
+                            <td key={idx} className="max-w-[160px] truncate border-r border-[#E5ECF2] px-2.5 py-2">
                               {val || '—'}
                             </td>
                           ))}
@@ -408,12 +409,11 @@ export function LearnCustomerView({
             </div>
           </div>
 
-          {/* Identify MKH & Name columns */}
-          <div className="border border-[#E2E8F0] bg-white p-5">
-            <h2 className="text-base font-semibold text-[#0F172A]">
+          <div className="ghn-card p-5 sm:p-6">
+            <h2 className="font-display text-base font-semibold text-[#0F172A]">
               02. Xác định cột Mã khách hàng (MKH) và Tên khách hàng trong vùng A:AO
             </h2>
-            <p className="mt-1 text-xs text-[#475569]">
+            <p className="mt-1 text-xs text-[#64748B]">
               Hệ thống không tự đoán cột định danh. Vui lòng chọn chính xác cột chứa MKH và Tên khách hàng.
             </p>
 
@@ -422,7 +422,7 @@ export function LearnCustomerView({
                 type="checkbox"
                 checked={isCombinedCol}
                 onChange={(e) => setIsCombinedCol(e.target.checked)}
-                className="h-4 w-4 accent-[#1D4ED8]"
+                className="h-4 w-4 accent-[#004A70]"
               />
               MKH và Tên khách hàng nằm chung trong 1 cột
             </label>
@@ -431,12 +431,12 @@ export function LearnCustomerView({
               <div>
                 <label className="block text-xs font-medium text-[#475569]">
                   {isCombinedCol ? 'Cột chứa chung (MKH + Tên khách hàng)' : 'Cột Mã khách hàng (MKH)'}{' '}
-                  <span className="text-[#DC2626]">*</span>
+                  <span className="text-[#F26522]">*</span>
                 </label>
                 <select
                   value={mkhColIndex}
                   onChange={(e) => setMkhColIndex(Number(e.target.value))}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
                 >
                   <option value={0}>-- Chọn cột trong A:AO --</option>
                   {preview.headerCandidates.map((c) => (
@@ -451,12 +451,12 @@ export function LearnCustomerView({
               {!isCombinedCol ? (
                 <div>
                   <label className="block text-xs font-medium text-[#475569]">
-                    Cột Tên khách hàng <span className="text-[#DC2626]">*</span>
+                    Cột Tên khách hàng <span className="text-[#F26522]">*</span>
                   </label>
                   <select
                     value={nameColIndex}
                     onChange={(e) => setNameColIndex(Number(e.target.value))}
-                    className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                    className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
                   >
                     <option value={0}>-- Chọn cột trong A:AO --</option>
                     {preview.headerCandidates.map((c) => (
@@ -471,14 +471,14 @@ export function LearnCustomerView({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-[#475569]">
-                      Ký tự phân cách <span className="text-[#DC2626]">*</span>
+                      Ký tự phân cách <span className="text-[#F26522]">*</span>
                     </label>
                     <input
                       type="text"
                       value={delimiter}
                       onChange={(e) => setDelimiter(e.target.value)}
                       placeholder="VD:  -  hoặc _"
-                      className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                      className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                     />
                   </div>
                   <div>
@@ -486,7 +486,7 @@ export function LearnCustomerView({
                     <select
                       value={mkhPosition}
                       onChange={(e) => setMkhPosition(e.target.value as 'first' | 'second')}
-                      className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                      className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm"
                     >
                       <option value="first">MKH đứng trước (MKH - Tên)</option>
                       <option value="second">MKH đứng sau (Tên - MKH)</option>
@@ -497,17 +497,17 @@ export function LearnCustomerView({
             </div>
 
             {isCombinedCol && splitPreviewSamples.length > 0 && (
-              <div className="mt-4 border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+              <div className="mt-4 rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-3.5 text-xs">
                 <div className="font-semibold text-[#0F172A]">Xem trước kết quả tách MKH và Tên:</div>
-                <div className="mt-1.5 space-y-1">
+                <div className="mt-2 space-y-1">
                   {splitPreviewSamples.map((sp, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-3 font-mono">
-                      <span className="text-[#475569]">Gốc: "{sp.raw}"</span>
+                      <span className="text-[#64748B]">Gốc: "{sp.raw}"</span>
                       <span>→</span>
-                      <span className="text-[#1D4ED8]">MKH: "{sp.mkh || '—'}"</span>
+                      <span className="text-[#004A70]">MKH: "{sp.mkh || '—'}"</span>
                       <span className="text-[#0F172A]">Tên: "{sp.name || '—'}"</span>
                       {sp.splitFailed && (
-                        <span className="font-sans text-[#DC2626]">Không tách được</span>
+                        <span className="font-sans text-[#F26522]">Không tách được</span>
                       )}
                     </div>
                   ))}
@@ -520,7 +520,7 @@ export function LearnCustomerView({
                 type="button"
                 onClick={handleAnalyze}
                 disabled={loading}
-                className="inline-flex items-center gap-2 bg-[#1D4ED8] px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50 transition-colors"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] disabled:opacity-50 transition-colors"
               >
                 {loading ? 'Đang phân tích công thức...' : 'Phân tích & Tạo báo cáo đã học'}
               </button>
@@ -532,13 +532,13 @@ export function LearnCustomerView({
       {/* Step 3: Báo cáo đã học */}
       {learnedDraft && (
         <div className="space-y-6">
-          <div className="border border-[#E2E8F0] bg-white p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+          <div className="ghn-card p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5ECF2] pb-4">
               <div>
-                <h2 className="text-lg font-bold text-[#0F172A]">
+                <h2 className="font-display text-lg font-bold text-[#0F172A]">
                   Báo cáo đã học: {learnedDraft.mkh} - {learnedDraft.customerName}
                 </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#475569]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                   <span>File: {learnedDraft.sourceFileName}</span>
                   <span>·</span>
                   <span>DATA BI: {learnedDraft.rawRowCountInLearnedFile} dòng (tiêu đề dòng {learnedDraft.dataBiHeaderRow})</span>
@@ -568,20 +568,19 @@ export function LearnCustomerView({
                   setLearnedDraft(null);
                   setSavedSuccessMkh(null);
                 }}
-                className="border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
+                className="rounded-xl border border-[#D2DDE6] bg-white px-3.5 py-2 text-xs font-medium text-[#475569] hover:bg-[#F7F9FB] hover:text-[#0F172A] whitespace-nowrap shrink-0"
               >
                 Chỉnh lại thông số cột
               </button>
             </div>
 
-            {/* Warnings */}
             {(learnedDraft.warnings.length > 0 ||
               existingDuplicate ||
               crossProfileNameConflicts.length > 0 ||
               learnedDraft.bkMeta.fixedRangeWarnings.length > 0) && (
-              <div className="mt-4 space-y-2 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+              <div className="mt-4 space-y-2 rounded-xl border border-[#FED7AA] bg-[#FFF4ED] p-4 text-sm text-[#9A3412]">
                 <div className="flex items-center gap-2 font-semibold">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-[#F26522]" />
                   <span>Lưu ý và cảnh báo phát hiện khi học hồ sơ</span>
                 </div>
                 <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed">
@@ -605,15 +604,14 @@ export function LearnCustomerView({
               </div>
             )}
 
-            {/* 100% Self-Reconciliation & Auto-Calibration Result */}
             {learnedDraft.learningCalibration && learnedDraft.learningCalibration.totalChecked > 0 && (
-              <div className="mt-5 border border-[#E2E8F0] bg-[#F8FAFC] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+              <div className="mt-5 rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5ECF2] pb-3">
                   <div>
                     <h3 className="text-sm font-semibold text-[#0F172A]">
                       Đối chiếu kết quả với file gốc & Tự dò cấu hình khớp
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#475569]">
+                    <p className="mt-0.5 text-xs text-[#64748B]">
                       Cấu hình áp dụng: {learnedDraft.learningCalibration.appliedConfigLabel}
                       {learnedDraft.learningCalibration.usedAutoCalibration
                         ? ' · Đã tự động hiệu chỉnh để đạt độ khớp tối ưu'
@@ -638,7 +636,7 @@ export function LearnCustomerView({
                       <strong
                         className={
                           learnedDraft.learningCalibration.mismatchedCount > 0
-                            ? 'text-[#DC2626]'
+                            ? 'text-[#F26522]'
                             : 'text-[#16A34A]'
                         }
                       >
@@ -657,10 +655,10 @@ export function LearnCustomerView({
                     </span>
                   </div>
                 ) : (
-                  <div className="mt-3 max-h-64 overflow-auto border border-red-200 bg-white">
+                  <div className="mt-3 max-h-64 overflow-auto rounded-xl border border-[#FED7AA] bg-white">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-red-200 bg-red-50 font-semibold text-red-950">
+                        <tr className="border-b border-[#FED7AA] bg-[#FFF4ED] font-semibold text-[#9A3412]">
                           <th className="px-3 py-2">Sheet · Ô</th>
                           <th className="px-3 py-2">Công thức</th>
                           <th className="px-3 py-2 text-right">Kết quả gốc</th>
@@ -668,7 +666,7 @@ export function LearnCustomerView({
                           <th className="px-3 py-2">Chẩn đoán nguyên nhân</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-red-100">
+                      <tbody className="divide-y divide-[#F1F5F9]">
                         {learnedDraft.learningCalibration.sampleMismatches.map((m, idx) => (
                           <tr key={idx}>
                             <td className="whitespace-nowrap px-3 py-2 font-mono text-[#0F172A]">
@@ -689,7 +687,7 @@ export function LearnCustomerView({
                                 formatViNumber(m.expectedValue)
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#DC2626] tabular-nums-mono">
+                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#F26522] tabular-nums-mono">
                               {formatViNumber(m.calculatedValue)}
                             </td>
                             <td className="max-w-xs px-3 py-2 text-[#334155]">
@@ -705,20 +703,19 @@ export function LearnCustomerView({
               </div>
             )}
 
-            {/* Formula Columns Table */}
             <div className="mt-5">
               <h3 className="text-sm font-semibold text-[#0F172A]">
                 Chi tiết các cột công thức từ AP trở đi
               </h3>
               {learnedDraft.formulaColumns.length === 0 ? (
-                <div className="mt-2 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <div className="mt-2 rounded-xl border border-[#FED7AA] bg-[#FFF4ED] p-4 text-sm text-[#9A3412]">
                   Không phát hiện cột công thức nào từ cột AP trở đi trong sheet "{learnedDraft.dataBiSheetName}".
                 </div>
               ) : (
-                <div className="mt-2 overflow-x-auto border border-[#E2E8F0]">
+                <div className="mt-2 overflow-x-auto rounded-xl border border-[#E5ECF2]">
                   <table className="w-full border-collapse text-left text-sm">
                     <thead>
-                      <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#475569]">
+                      <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-xs font-semibold text-[#64748B]">
                         <th className="px-3 py-2.5">Cột</th>
                         <th className="px-3 py-2.5">Tên cột</th>
                         <th className="px-3 py-2.5">Công thức dòng đầu</th>
@@ -727,10 +724,10 @@ export function LearnCustomerView({
                         <th className="px-3 py-2.5">Giải thích & Hàm chưa hỗ trợ</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-[#F1F5F9]">
                       {learnedDraft.formulaColumns.map((fc) => (
-                        <tr key={fc.colIndex} className="align-top hover:bg-slate-50/70">
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-semibold text-[#1D4ED8]">
+                        <tr key={fc.colIndex} className="align-top hover:bg-[#F7F9FB]">
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-semibold text-[#004A70]">
                             {fc.colLetter}
                           </td>
                           <td className="px-3 py-2.5 font-medium text-[#0F172A]">
@@ -754,13 +751,13 @@ export function LearnCustomerView({
                                       expandedInconsistentCol === fc.colIndex ? null : fc.colIndex
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 font-medium text-[#DC2626] underline"
+                                  className="inline-flex items-center gap-1 font-medium text-[#F26522] underline"
                                 >
                                   <AlertTriangle className="h-3.5 w-3.5" />
                                   Lệch {fc.inconsistentRows.length} dòng
                                 </button>
                                 {expandedInconsistentCol === fc.colIndex && (
-                                  <div className="mt-2 max-w-xs space-y-1 border border-red-200 bg-red-50 p-2 text-[11px] text-red-900">
+                                  <div className="mt-2 max-w-xs space-y-1 rounded-xl border border-[#FED7AA] bg-[#FFF4ED] p-2.5 text-[11px] text-[#9A3412]">
                                     {fc.inconsistentRows.slice(0, 10).map((ir, idx) => (
                                       <div key={idx} className="break-all">
                                         <strong>Dòng {ir.rowNumber}:</strong> {ir.reason}
@@ -783,7 +780,7 @@ export function LearnCustomerView({
                           <td className="max-w-sm px-3 py-2.5 text-xs text-[#334155]">
                             <div>{fc.vietnameseExplanation}</div>
                             {fc.unsupportedFunctions.length > 0 && (
-                              <div className="mt-1 font-medium text-[#DC2626]">
+                              <div className="mt-1 font-medium text-[#F26522]">
                                 Hàm chưa hỗ trợ: {fc.unsupportedFunctions.join(', ')}
                               </div>
                             )}
@@ -796,15 +793,15 @@ export function LearnCustomerView({
               )}
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-4">
-              <p className="text-xs text-[#475569]">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#E5ECF2] pt-4">
+              <p className="text-xs text-[#64748B]">
                 Hồ sơ chỉ được lưu vào trình duyệt sau khi bạn kiểm tra báo cáo và bấm xác nhận.
               </p>
               <button
                 type="button"
                 onClick={handleConfirmSave}
                 disabled={loading}
-                className="inline-flex items-center gap-2 bg-[#1D4ED8] px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {existingDuplicate ? 'Xác nhận cập nhật hồ sơ' : 'Xác nhận & Lưu hồ sơ'}

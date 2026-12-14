@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 import { Download, Upload, X, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { exportFullBackup, importFullBackup } from '../storage/indexedDb';
+import {
+  exportFullBackupCloud as exportFullBackup,
+  importFullBackupCloud as importFullBackup,
+} from '../storage/cloudStorage';
 import { downloadJsonFile } from '../utils/download';
 import type { BackupPayload } from '../types/domain';
 
@@ -77,56 +80,56 @@ export function BackupModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="backup-modal-title"
     >
-      <div className="w-full max-w-lg border border-[#E2E8F0] bg-white p-6">
-        <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="w-full max-w-lg rounded-2xl border border-[#E5ECF2] bg-white p-6 shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[#E5ECF2] pb-4">
           <div>
-            <h2 id="backup-modal-title" className="text-lg font-semibold text-[#0F172A]">
-              Sao lưu và khôi phục dữ liệu cục bộ
+            <h2 id="backup-modal-title" className="font-display text-lg font-bold text-[#004A70]">
+              Sao lưu & Khôi phục dữ liệu
             </h2>
-            <p className="mt-1 text-sm text-[#475569]">
-              Hiện có {profileCount} hồ sơ khách hàng · {errorLogCount} ghi nhận nhật ký trong IndexedDB
+            <p className="mt-1 text-sm text-[#64748B] tabular-nums-mono">
+              {profileCount} hồ sơ khách hàng · {errorLogCount} ghi nhận nhật ký
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-[#475569] hover:bg-slate-100 hover:text-[#0F172A] transition-colors"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#475569] hover:bg-[#F7F9FB] hover:text-[#0F172A] transition-colors"
             aria-label="Đóng hộp thoại"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="mt-5 space-y-5">
-          <div className="border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+        <div className="mt-5 space-y-4">
+          <div className="rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-4">
             <h3 className="text-sm font-semibold text-[#0F172A]">Xuất tệp sao lưu JSON</h3>
-            <p className="mt-1 text-xs leading-relaxed text-[#475569]">
-              Lưu toàn bộ hồ sơ khách hàng (bao gồm file mẫu, công thức đã học) và nhật ký sai sót thành 1 tệp JSON để sao lưu hoặc chuyển máy.
+            <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+              Lưu toàn bộ hồ sơ khách hàng (file mẫu, công thức đã học) và nhật ký sai sót thành 1 tệp JSON để sao lưu hoặc chuyển máy.
             </p>
             <button
               type="button"
               onClick={handleExportAll}
               disabled={busy}
-              className="mt-3 inline-flex items-center gap-2 bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#004A70] px-4 py-2 text-sm font-medium text-white hover:bg-[#003856] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="h-4 w-4" />
               Xuất toàn bộ JSON
             </button>
           </div>
 
-          <div className="border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+          <div className="rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-4">
             <h3 className="text-sm font-semibold text-[#0F172A]">Nhập tệp sao lưu JSON</h3>
-            <label className="mt-2 flex items-center gap-2 text-xs text-[#334155]">
+            <label className="mt-2.5 flex items-center gap-2 text-xs text-[#334155]">
               <input
                 type="checkbox"
                 checked={overwriteExisting}
                 onChange={(e) => setOverwriteExisting(e.target.checked)}
-                className="h-4 w-4 accent-[#1D4ED8]"
+                className="h-4 w-4 rounded accent-[#004A70]"
               />
               Ghi đè nếu trùng Mã khách hàng (MKH) đã có
             </label>
@@ -141,16 +144,16 @@ export function BackupModal({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={busy}
-              className="mt-3 inline-flex items-center gap-2 border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#D2DDE6] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] hover:bg-[#EDF4F8] hover:border-[#C7DBF0] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
-              <Upload className="h-4 w-4" />
+              <Upload className="h-4 w-4 text-[#004A70]" />
               Chọn tệp JSON để khôi phục
             </button>
           </div>
 
           {statusMsg && (
             <div
-              className={`flex items-start gap-2.5 border p-3 text-sm ${
+              className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm ${
                 statusMsg.type === 'ok'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                   : 'border-red-200 bg-red-50 text-red-900'

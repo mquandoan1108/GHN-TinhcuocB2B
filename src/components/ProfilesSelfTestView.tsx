@@ -11,11 +11,11 @@ import {
 } from 'lucide-react';
 import type { CustomerProfile, ErrorLogEntry, SelfTestResult } from '../types/domain';
 import {
-  deleteProfile,
-  importFullBackup,
-  renameProfile,
-  saveErrorLogsBatch,
-} from '../storage/indexedDb';
+  deleteProfileCloud as deleteProfile,
+  importFullBackupCloud as importFullBackup,
+  renameProfileCloud as renameProfile,
+  saveErrorLogsBatchCloud as saveErrorLogsBatch,
+} from '../storage/cloudStorage';
 import { runProfileSelfTest } from '../engine/excelExport';
 import { describeCalcConfigVi } from '../engine/formulaEngine';
 import { formatViNumber, isDashOrEmptyValue } from '../engine/formulaUtils';
@@ -208,14 +208,16 @@ export function ProfilesSelfTestView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#0F172A]">Hồ sơ khách hàng & Tự kiểm tra</h1>
-          <p className="mt-1 text-sm text-[#475569]">
-            Quản lý các hồ sơ đã học theo Mã khách hàng (MKH) và chạy kiểm thử lại toàn bộ công thức trên chính file gốc để bảo đảm độ khớp 100%.
+          <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-[#004A70]">
+            Hồ sơ khách hàng & Tự kiểm tra
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Quản lý hồ sơ đã học theo Mã khách hàng (MKH) và chạy kiểm thử công thức trên chính file gốc để bảo đảm độ khớp 100%.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <input
             ref={importInputRef}
             type="file"
@@ -226,15 +228,15 @@ export function ProfilesSelfTestView({
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            className="inline-flex items-center gap-2 border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-medium text-[#0F172A] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#004A70]/30 bg-white px-4 py-2 text-sm font-medium text-[#004A70] hover:bg-[#EDF4F8] transition-colors whitespace-nowrap shrink-0"
           >
-            <Upload className="h-4 w-4" />
+            <Upload className="h-4 w-4 text-[#004A70]" />
             Nhập hồ sơ JSON
           </button>
           <button
             type="button"
             onClick={onGoToLearn}
-            className="inline-flex items-center gap-2 bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F26522] px-4 py-2 text-sm font-semibold text-white hover:bg-[#DA5516] transition-colors whitespace-nowrap shrink-0"
           >
             Học khách hàng mới
           </button>
@@ -243,7 +245,7 @@ export function ProfilesSelfTestView({
 
       {statusMsg && (
         <div
-          className={`flex items-start gap-2.5 border p-3.5 text-sm ${
+          className={`flex items-start gap-2.5 rounded-2xl border p-4 text-sm ${
             statusMsg.type === 'ok'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
               : 'border-red-200 bg-red-50 text-red-900'
@@ -259,15 +261,17 @@ export function ProfilesSelfTestView({
       )}
 
       {profiles.length === 0 ? (
-        <div className="border border-[#E2E8F0] bg-white p-10 text-center">
-          <h2 className="text-base font-semibold text-[#0F172A]">Chưa có hồ sơ khách hàng nào</h2>
-          <p className="mt-1 text-sm text-[#475569]">
+        <div className="ghn-card p-10 text-center">
+          <h2 className="font-display text-base font-semibold text-[#0F172A]">
+            Chưa có hồ sơ khách hàng nào
+          </h2>
+          <p className="mt-1 text-sm text-[#64748B]">
             Hãy tải lên file Excel mẫu của một khách hàng ở mục Học khách hàng hoặc nhập tệp sao lưu JSON.
           </p>
           <button
             type="button"
             onClick={onGoToLearn}
-            className="mt-4 inline-flex items-center gap-2 bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
+            className="mt-5 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] transition-colors"
           >
             Bắt đầu học khách hàng đầu tiên
           </button>
@@ -275,175 +279,177 @@ export function ProfilesSelfTestView({
       ) : (
         <div className="space-y-6">
           {/* Profiles Table */}
-          <div className="overflow-x-auto border border-[#E2E8F0] bg-white">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#475569]">
-                  <th className="px-4 py-2.5">MKH</th>
-                  <th className="px-4 py-2.5">Tên khách hàng</th>
-                  <th className="px-4 py-2.5 text-right">Dòng học</th>
-                  <th className="px-4 py-2.5 text-right">Cột AP+</th>
-                  <th className="px-4 py-2.5">Sheet tham chiếu</th>
-                  <th className="px-4 py-2.5">Cập nhật</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {profiles.map((p) => {
-                  const isActive = activeProfile?.mkh === p.mkh;
-                  return (
-                    <tr
-                      key={p.mkh}
-                      onClick={() => {
-                        onSelectMkh(p.mkh);
-                        if (testResult && testResult.mkh !== p.mkh) {
-                          setTestResult(null);
-                        }
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        isActive ? 'bg-blue-50/70' : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-[#1D4ED8]">
-                        {p.mkh}
-                      </td>
-                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                        {editingMkh === p.mkh ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              value={renameValue}
-                              onChange={(e) => setRenameValue(e.target.value)}
-                              className="border border-[#1D4ED8] bg-white px-2 py-1 text-sm text-[#0F172A] focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveRename(p.mkh)}
-                              className="bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white"
-                            >
-                              Lưu
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingMkh(null)}
-                              className="border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs text-[#475569]"
-                            >
-                              Hủy
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="font-medium text-[#0F172A]">{p.customerName}</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums-mono text-xs text-[#334155]">
-                        {formatViNumber(p.rawRowCountInLearnedFile)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums-mono text-xs text-[#334155]">
-                        {p.formulaColumns.length}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-[#475569]">
-                        {p.referenceSheetNames.length > 0
-                          ? p.referenceSheetNames.join(', ')
-                          : 'Không có'}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#64748B] tabular-nums-mono">
-                        {formatViDateTime(p.updatedAt)}
-                      </td>
-                      <td
-                        className="whitespace-nowrap px-4 py-3 text-right"
-                        onClick={(e) => e.stopPropagation()}
+          <div className="ghn-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-xs font-semibold text-[#64748B]">
+                    <th className="px-4 py-3">MKH</th>
+                    <th className="px-4 py-3">Tên khách hàng</th>
+                    <th className="px-4 py-3 text-right">Dòng học</th>
+                    <th className="px-4 py-3 text-right">Cột AP+</th>
+                    <th className="px-4 py-3">Sheet tham chiếu</th>
+                    <th className="px-4 py-3">Cập nhật</th>
+                    <th className="px-4 py-3 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {profiles.map((p) => {
+                    const isActive = activeProfile?.mkh === p.mkh;
+                    return (
+                      <tr
+                        key={p.mkh}
+                        onClick={() => {
+                          onSelectMkh(p.mkh);
+                          if (testResult && testResult.mkh !== p.mkh) {
+                            setTestResult(null);
+                          }
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          isActive ? 'bg-[#EDF4F8]/70' : 'hover:bg-[#F7F9FB]'
+                        }`}
                       >
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectMkh(p.mkh);
-                              handleRunSelfTest(p);
-                            }}
-                            disabled={testingMkh === p.mkh}
-                            className="inline-flex items-center gap-1.5 bg-[#1D4ED8] px-3 py-1 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                          >
-                            <FlaskConical className="h-3.5 w-3.5" />
-                            {testingMkh === p.mkh ? 'Đang chạy...' : 'Tự kiểm tra'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleStartRename(p)}
-                            className="p-1.5 text-[#475569] hover:text-[#0F172A]"
-                            title="Đổi tên khách hàng"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleExportProfileJson(p)}
-                            className="p-1.5 text-[#475569] hover:text-[#0F172A]"
-                            title="Xuất JSON hồ sơ này"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </button>
-                          {confirmDeleteMkh === p.mkh ? (
-                            <div className="inline-flex items-center gap-1">
+                        <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-[#004A70]">
+                          {p.mkh}
+                        </td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          {editingMkh === p.mkh ? (
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={renameValue}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                className="ghn-input px-2.5 py-1 text-sm"
+                              />
                               <button
                                 type="button"
-                                onClick={() => handleDeleteProfile(p.mkh)}
-                                className="bg-[#DC2626] px-2 py-1 text-xs font-medium text-white"
+                                onClick={() => handleSaveRename(p.mkh)}
+                                className="rounded-lg bg-[#004A70] px-2.5 py-1 text-xs font-medium text-white"
                               >
-                                Xác nhận xóa
+                                Lưu
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteMkh(null)}
-                                className="border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#475569]"
+                                onClick={() => setEditingMkh(null)}
+                                className="rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-xs text-[#475569]"
                               >
                                 Hủy
                               </button>
                             </div>
                           ) : (
+                            <span className="font-medium text-[#0F172A]">{p.customerName}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums-mono text-xs text-[#334155]">
+                          {formatViNumber(p.rawRowCountInLearnedFile)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums-mono text-xs text-[#334155]">
+                          {p.formulaColumns.length}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-[#475569]">
+                          {p.referenceSheetNames.length > 0
+                            ? p.referenceSheetNames.join(', ')
+                            : 'Không có'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-[#64748B] tabular-nums-mono">
+                          {formatViDateTime(p.updatedAt)}
+                        </td>
+                        <td
+                          className="whitespace-nowrap px-4 py-3 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteMkh(p.mkh)}
-                              className="p-1.5 text-[#475569] hover:text-[#DC2626]"
-                              title="Xóa hồ sơ"
+                              onClick={() => {
+                                onSelectMkh(p.mkh);
+                                handleRunSelfTest(p);
+                              }}
+                              disabled={testingMkh === p.mkh}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#004A70] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#003856] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <FlaskConical className="h-3.5 w-3.5" />
+                              {testingMkh === p.mkh ? 'Đang chạy...' : 'Tự kiểm tra'}
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            <button
+                              type="button"
+                              onClick={() => handleStartRename(p)}
+                              className="rounded-lg p-1.5 text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors"
+                              title="Đổi tên khách hàng"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleExportProfileJson(p)}
+                              className="rounded-lg p-1.5 text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors"
+                              title="Xuất JSON hồ sơ này"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                            {confirmDeleteMkh === p.mkh ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteProfile(p.mkh)}
+                                  className="rounded-lg bg-[#DC2626] px-2.5 py-1 text-xs font-medium text-white"
+                                >
+                                  Xác nhận xóa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMkh(null)}
+                                  className="rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-xs text-[#475569]"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMkh(p.mkh)}
+                                className="rounded-lg p-1.5 text-[#475569] hover:bg-red-50 hover:text-[#DC2626] transition-colors"
+                                title="Xóa hồ sơ"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Self-Test Result Panel */}
           {testResult && (
-            <div className="border border-[#E2E8F0] bg-white p-5">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+            <div className="ghn-card p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5ECF2] pb-4">
                 <div>
-                  <h2 className="text-base font-bold text-[#0F172A]">
+                  <h2 className="font-display text-base font-bold text-[#0F172A]">
                     Kết quả Tự kiểm tra: {testResult.mkh} - {testResult.customerName}
                   </h2>
-                  <p className="mt-1 text-xs text-[#475569]">
+                  <p className="mt-1 text-xs text-[#64748B]">
                     Chạy lại toàn bộ dữ liệu gốc A:AO qua công thức đã học và so khớp từng ô với kết quả gốc trong file đã học.
                   </p>
                 </div>
-                <div className="flex items-center gap-6 text-sm tabular-nums-mono">
+                <div className="flex flex-wrap items-center gap-5 text-sm tabular-nums-mono">
                   <div>
-                    <span className="text-xs text-[#475569]">Tổng ô kiểm: </span>
+                    <span className="text-xs text-[#64748B]">Tổng ô kiểm: </span>
                     <strong className="text-[#0F172A]">{formatViNumber(testResult.totalChecked)}</strong>
                   </div>
                   <div>
-                    <span className="text-xs text-[#475569]">Số ô khớp: </span>
+                    <span className="text-xs text-[#64748B]">Số ô khớp: </span>
                     <strong className="text-[#16A34A]">{formatViNumber(testResult.matchedCount)}</strong>
                   </div>
                   <div>
-                    <span className="text-xs text-[#475569]">Số ô lệch: </span>
+                    <span className="text-xs text-[#64748B]">Số ô lệch: </span>
                     <strong
                       className={
-                        testResult.mismatchedCount > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'
+                        testResult.mismatchedCount > 0 ? 'text-[#F26522]' : 'text-[#16A34A]'
                       }
                     >
                       {formatViNumber(testResult.mismatchedCount)}
@@ -453,8 +459,8 @@ export function ProfilesSelfTestView({
               </div>
 
               {testResult.unsupportedFunctions.length > 0 && (
-                <div className="mt-4 flex items-start gap-2 border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF4ED] p-3.5 text-xs text-[#9A3412]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F26522]" />
                   <span>
                     Hồ sơ có sử dụng hàm chưa hỗ trợ trên trình duyệt: {testResult.unsupportedFunctions.join(', ')}.
                   </span>
@@ -462,7 +468,7 @@ export function ProfilesSelfTestView({
               )}
 
               {testResult.mismatchedCount === 0 ? (
-                <div className="mt-4 flex items-center gap-2.5 border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+                <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
                   <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
                   <span>
                     Khớp 100% ({formatViNumber(testResult.matchedCount)}/{formatViNumber(testResult.totalChecked)} ô công thức ở DATA BI và BK cho kết quả giống hệt file gốc).
@@ -471,13 +477,13 @@ export function ProfilesSelfTestView({
               ) : (
                 <div className="mt-4 space-y-5">
                   {testResult.diagnosticGroups.length > 0 && (
-                    <div className="border border-amber-200 bg-amber-50/50 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 pb-3">
+                    <div className="rounded-xl border border-[#FED7AA] bg-[#FFF4ED]/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#FED7AA] pb-3">
                         <div>
                           <h3 className="text-sm font-bold text-[#0F172A]">
                             Chẩn đoán tự động & Ghi hàng loạt vào Nhật ký sai sót ({testResult.diagnosticGroups.length} nhóm)
                           </h3>
-                          <p className="mt-0.5 text-xs text-[#475569]">
+                          <p className="mt-0.5 text-xs text-[#64748B]">
                             Hệ thống tự gom nhóm nguyên nhân lệch giữa file gốc và app tính để bạn lưu nhanh vào Nhật ký, tránh lặp lại ở các kỳ sau.
                           </p>
                         </div>
@@ -489,14 +495,14 @@ export function ProfilesSelfTestView({
                                 new Set(testResult.diagnosticGroups.map((g) => g.groupKey))
                               )
                             }
-                            className="border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-slate-50"
+                            className="rounded-xl border border-[#D2DDE6] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9FB]"
                           >
                             Chọn tất cả
                           </button>
                           <button
                             type="button"
                             onClick={() => setSelectedGroupKeys(new Set())}
-                            className="border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-slate-50"
+                            className="rounded-xl border border-[#D2DDE6] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9FB]"
                           >
                             Bỏ chọn
                           </button>
@@ -504,19 +510,19 @@ export function ProfilesSelfTestView({
                             type="button"
                             onClick={handleSaveBatchDiagnostics}
                             disabled={isSavingBatch || selectedGroupKeys.size === 0}
-                            className="inline-flex items-center gap-1.5 bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#004A70] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#003856] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Flag className="h-3.5 w-3.5" />
                             {isSavingBatch
                               ? 'Đang ghi...'
-                              : `Ghi các mục đã chọn vào Nhật ký sai sót (${selectedGroupKeys.size})`}
+                              : `Ghi các mục đã chọn vào Nhật ký (${selectedGroupKeys.size})`}
                           </button>
                         </div>
                       </div>
 
                       {batchSaveMsg && (
                         <div
-                          className={`mt-3 flex items-start gap-2 border p-2.5 text-xs ${
+                          className={`mt-3 flex items-start gap-2 rounded-xl border p-2.5 text-xs ${
                             batchSaveMsg.type === 'ok'
                               ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
                               : 'border-red-200 bg-red-50 text-red-950'
@@ -531,10 +537,10 @@ export function ProfilesSelfTestView({
                         </div>
                       )}
 
-                      <div className="mt-3 overflow-x-auto border border-[#E2E8F0] bg-white">
+                      <div className="mt-3 overflow-x-auto rounded-xl border border-[#E5ECF2] bg-white">
                         <table className="w-full border-collapse text-left text-xs">
                           <thead>
-                            <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
+                            <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
                               <th className="w-8 px-3 py-2 text-center">Chọn</th>
                               <th className="px-3 py-2">Sheet · Cột / Nhóm</th>
                               <th className="px-3 py-2 text-right">Số ô</th>
@@ -542,7 +548,7 @@ export function ProfilesSelfTestView({
                               <th className="px-3 py-2">Chẩn đoán nguyên nhân & Rule đề xuất</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#E2E8F0]">
+                          <tbody className="divide-y divide-[#F1F5F9]">
                             {testResult.diagnosticGroups.map((g) => {
                               const checked = selectedGroupKeys.has(g.groupKey);
                               return (
@@ -550,7 +556,7 @@ export function ProfilesSelfTestView({
                                   key={g.groupKey}
                                   onClick={() => handleToggleGroup(g.groupKey)}
                                   className={`cursor-pointer ${
-                                    checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'
+                                    checked ? 'bg-[#EDF4F8]/60' : 'hover:bg-[#F7F9FB]'
                                   }`}
                                 >
                                   <td
@@ -561,14 +567,14 @@ export function ProfilesSelfTestView({
                                       type="checkbox"
                                       checked={checked}
                                       onChange={() => handleToggleGroup(g.groupKey)}
-                                      className="h-3.5 w-3.5 accent-[#1D4ED8]"
+                                      className="h-3.5 w-3.5 accent-[#004A70]"
                                     />
                                   </td>
                                   <td className="px-3 py-2">
                                     <div className="font-medium text-[#0F172A]">{g.colLabel}</div>
                                     <div className="text-[#64748B]">{g.sheetName}</div>
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-[#DC2626] tabular-nums-mono">
+                                  <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-[#F26522] tabular-nums-mono">
                                     {formatViNumber(g.count)}
                                   </td>
                                   <td className="whitespace-nowrap px-3 py-2 font-mono tabular-nums-mono">
@@ -576,14 +582,14 @@ export function ProfilesSelfTestView({
                                     <div>
                                       <span className="text-[#16A34A]">{g.sampleExpected}</span>
                                       <span className="mx-1 text-[#94A3B8]">/</span>
-                                      <span className="text-[#DC2626]">{g.sampleCalculated}</span>
+                                      <span className="text-[#F26522]">{g.sampleCalculated}</span>
                                     </div>
                                   </td>
                                   <td className="px-3 py-2">
                                     <div className="font-medium text-[#0F172A]">
                                       {g.diagnosedCause}
                                     </div>
-                                    <div className="mt-0.5 text-[#475569]">{g.suggestedRule}</div>
+                                    <div className="mt-0.5 text-[#64748B]">{g.suggestedRule}</div>
                                   </td>
                                 </tr>
                               );
@@ -595,25 +601,25 @@ export function ProfilesSelfTestView({
                   )}
 
                   <div>
-                    <div className="mb-2 text-xs font-semibold text-[#DC2626]">
+                    <div className="mb-2 text-xs font-semibold text-[#F26522]">
                       Chi tiết các ô có kết quả lệch ({testResult.mismatches.length} ô):
                     </div>
-                    <div className="max-h-96 overflow-auto border border-[#E2E8F0]">
+                    <div className="max-h-96 overflow-auto rounded-xl border border-[#E5ECF2]">
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
-                          <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
-                            <th className="px-3 py-2">Sheet</th>
-                            <th className="px-3 py-2">Ô</th>
-                            <th className="px-3 py-2">Công thức</th>
-                            <th className="px-3 py-2 text-right">Kết quả file gốc</th>
-                            <th className="px-3 py-2 text-right">App tính</th>
-                            <th className="px-3 py-2">Chẩn đoán nguyên nhân</th>
-                            <th className="px-3 py-2 text-right">Ghi sai sót</th>
+                          <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
+                            <th className="px-3 py-2.5">Sheet</th>
+                            <th className="px-3 py-2.5">Ô</th>
+                            <th className="px-3 py-2.5">Công thức</th>
+                            <th className="px-3 py-2.5 text-right">Kết quả file gốc</th>
+                            <th className="px-3 py-2.5 text-right">App tính</th>
+                            <th className="px-3 py-2.5">Chẩn đoán nguyên nhân</th>
+                            <th className="px-3 py-2.5 text-right">Ghi sai sót</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#E2E8F0]">
+                        <tbody className="divide-y divide-[#F1F5F9]">
                           {testResult.mismatches.map((m, idx) => (
-                            <tr key={idx} className="hover:bg-red-50/40">
+                            <tr key={idx} className="hover:bg-[#FFF4ED]/50">
                               <td className="whitespace-nowrap px-3 py-2 text-[#475569]">
                                 {m.sheetName}
                               </td>
@@ -635,7 +641,7 @@ export function ProfilesSelfTestView({
                                   formatViNumber(m.expectedValue)
                                 )}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#DC2626] tabular-nums-mono">
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#F26522] tabular-nums-mono">
                                 {formatViNumber(m.calculatedValue)}
                               </td>
                               <td className="max-w-xs px-3 py-2 text-[#334155]">
@@ -657,7 +663,7 @@ export function ProfilesSelfTestView({
                                       source: 'self_test',
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline"
+                                  className="inline-flex items-center gap-1 font-medium text-[#004A70] hover:underline"
                                 >
                                   <Flag className="h-3.5 w-3.5" />
                                   Ghi nhật ký
@@ -676,13 +682,13 @@ export function ProfilesSelfTestView({
 
           {/* Active Profile Detail */}
           {activeProfile && (
-            <div className="border border-[#E2E8F0] bg-white p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+            <div className="ghn-card p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5ECF2] pb-3.5">
                 <div>
-                  <h2 className="text-base font-semibold text-[#0F172A]">
+                  <h2 className="font-display text-base font-semibold text-[#0F172A]">
                     Chi tiết hồ sơ: {activeProfile.mkh} - {activeProfile.customerName}
                   </h2>
-                  <p className="text-xs text-[#475569]">
+                  <p className="mt-0.5 text-xs text-[#64748B]">
                     File mẫu: {activeProfile.sourceFileName} · DATA BI "{activeProfile.dataBiSheetName}" (tiêu đề dòng {activeProfile.dataBiHeaderRow}) · BK "{activeProfile.bkSheetName}"
                     {activeProfile.calcConfig
                       ? ` · Cấu hình tính: ${describeCalcConfigVi(activeProfile.calcConfig)}`
@@ -691,31 +697,31 @@ export function ProfilesSelfTestView({
                 </div>
               </div>
 
-              <div className="mt-4 overflow-x-auto border border-[#E2E8F0]">
+              <div className="mt-4 overflow-x-auto rounded-xl border border-[#E5ECF2]">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
-                      <th className="px-3 py-2">Cột</th>
-                      <th className="px-3 py-2">Tên cột phí / công thức</th>
-                      <th className="px-3 py-2">Công thức chuẩn dòng đầu</th>
-                      <th className="px-3 py-2">Sheet tham chiếu</th>
-                      <th className="px-3 py-2">Giải thích</th>
+                    <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
+                      <th className="px-3 py-2.5">Cột</th>
+                      <th className="px-3 py-2.5">Tên cột phí / công thức</th>
+                      <th className="px-3 py-2.5">Công thức chuẩn dòng đầu</th>
+                      <th className="px-3 py-2.5">Sheet tham chiếu</th>
+                      <th className="px-3 py-2.5">Giải thích</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
+                  <tbody className="divide-y divide-[#F1F5F9]">
                     {activeProfile.formulaColumns.map((fc) => (
-                      <tr key={fc.colIndex}>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-[#1D4ED8]">
+                      <tr key={fc.colIndex} className="hover:bg-[#F7F9FB]">
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-[#004A70]">
                           {fc.colLetter}
                         </td>
-                        <td className="px-3 py-2 font-medium text-[#0F172A]">{fc.headerName}</td>
-                        <td className="max-w-xs break-all px-3 py-2 font-mono text-[#334155]">
+                        <td className="px-3 py-2.5 font-medium text-[#0F172A]">{fc.headerName}</td>
+                        <td className="max-w-xs break-all px-3 py-2.5 font-mono text-[#334155]">
                           {fc.firstRowFormula}
                         </td>
-                        <td className="px-3 py-2 text-[#475569]">
+                        <td className="px-3 py-2.5 text-[#475569]">
                           {fc.referencedSheets.length > 0 ? fc.referencedSheets.join(', ') : 'Nội bộ'}
                         </td>
-                        <td className="max-w-sm px-3 py-2 text-[#334155]">
+                        <td className="max-w-sm px-3 py-2.5 text-[#334155]">
                           {fc.vietnameseExplanation}
                         </td>
                       </tr>

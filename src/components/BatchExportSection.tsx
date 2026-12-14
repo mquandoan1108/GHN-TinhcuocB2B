@@ -23,7 +23,7 @@ import {
   type RawWorkbookPreview,
 } from '../engine/excelExport';
 import { formatViNumber } from '../engine/formulaUtils';
-import { saveErrorLogsBatch } from '../storage/indexedDb';
+import { saveErrorLogsBatchCloud as saveErrorLogsBatch } from '../storage/cloudStorage';
 import { downloadUint8ArrayAsFile } from '../utils/download';
 
 const MONTH_OPTIONS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
@@ -254,22 +254,21 @@ export function BatchExportSection({
 
   return (
     <div className="space-y-6">
-      {/* Coverage Overview + Month/Year + ZIP Layout */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="border border-[#E2E8F0] bg-white p-5 lg:col-span-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+        <div className="ghn-card p-5 lg:col-span-7 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5ECF2] pb-3.5">
             <div>
-              <h2 className="text-base font-semibold text-[#0F172A]">
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
                 02. Đối soát phủ khách hàng trước khi xuất hàng loạt
               </h2>
-              <p className="mt-0.5 text-xs text-[#475569]">
+              <p className="mt-0.5 text-xs text-[#64748B]">
                 Chỉ xuất các khách hàng đã học có dòng phát sinh trong file raw; khách 0 dòng và khách mới sẽ được liệt kê riêng.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowCoverageLists((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#004A70] hover:underline whitespace-nowrap shrink-0"
             >
               {showCoverageLists ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -281,9 +280,9 @@ export function BatchExportSection({
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-              <div className="text-xs text-[#475569]">Khách đã học sẽ xuất</div>
-              <div className="mt-1 text-2xl font-bold text-[#1D4ED8] tabular-nums-mono">
+            <div className="rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-3.5">
+              <div className="text-xs text-[#64748B]">Khách đã học sẽ xuất</div>
+              <div className="mt-1 text-2xl font-bold text-[#004A70] tabular-nums-mono">
                 {coverage.matchedPairs.length}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums-mono">
@@ -291,17 +290,17 @@ export function BatchExportSection({
               </div>
             </div>
 
-            <div className="border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-              <div className="text-xs text-[#475569]">Đã học nhưng 0 dòng raw</div>
+            <div className="rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-3.5">
+              <div className="text-xs text-[#64748B]">Đã học nhưng 0 dòng raw</div>
               <div className="mt-1 text-2xl font-bold text-[#0F172A] tabular-nums-mono">
                 {coverage.zeroRowProfiles.length}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">Bỏ qua không tạo file</div>
             </div>
 
-            <div className="border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-              <div className="text-xs text-[#475569]">Mới trong raw chưa học</div>
-              <div className="mt-1 text-2xl font-bold text-[#D97706] tabular-nums-mono">
+            <div className="rounded-xl border border-[#E5ECF2] bg-[#F7F9FB] p-3.5">
+              <div className="text-xs text-[#64748B]">Mới trong raw chưa học</div>
+              <div className="mt-1 text-2xl font-bold text-[#F26522] tabular-nums-mono">
                 {coverage.unlearnedCustomers.length}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">Cần học hồ sơ riêng</div>
@@ -312,12 +311,12 @@ export function BatchExportSection({
             <label className="block text-xs font-medium text-[#475569]">
               Cấu trúc thư mục trong gói .zip
             </label>
-            <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label
-                className={`flex cursor-pointer items-start gap-2 border p-3 text-xs ${
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-xs transition-colors ${
                   zipLayout === 'by_customer'
-                    ? 'border-[#1D4ED8] bg-blue-50/50 text-[#0F172A]'
-                    : 'border-[#E2E8F0] bg-white text-[#475569]'
+                    ? 'border-[#004A70] bg-[#EDF4F8]/70 text-[#0F172A]'
+                    : 'border-[#E5ECF2] bg-white text-[#475569] hover:bg-[#F7F9FB]'
                 }`}
               >
                 <input
@@ -325,7 +324,7 @@ export function BatchExportSection({
                   name="zipLayout"
                   checked={zipLayout === 'by_customer'}
                   onChange={() => setZipLayout('by_customer')}
-                  className="mt-0.5 accent-[#1D4ED8]"
+                  className="mt-0.5 accent-[#004A70]"
                 />
                 <span>
                   <strong className="block text-[#0F172A]">Mỗi khách 1 thư mục</strong>
@@ -336,10 +335,10 @@ export function BatchExportSection({
               </label>
 
               <label
-                className={`flex cursor-pointer items-start gap-2 border p-3 text-xs ${
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-xs transition-colors ${
                   zipLayout === 'by_file_type'
-                    ? 'border-[#1D4ED8] bg-blue-50/50 text-[#0F172A]'
-                    : 'border-[#E2E8F0] bg-white text-[#475569]'
+                    ? 'border-[#004A70] bg-[#EDF4F8]/70 text-[#0F172A]'
+                    : 'border-[#E5ECF2] bg-white text-[#475569] hover:bg-[#F7F9FB]'
                 }`}
               >
                 <input
@@ -347,7 +346,7 @@ export function BatchExportSection({
                   name="zipLayout"
                   checked={zipLayout === 'by_file_type'}
                   onChange={() => setZipLayout('by_file_type')}
-                  className="mt-0.5 accent-[#1D4ED8]"
+                  className="mt-0.5 accent-[#004A70]"
                 />
                 <span>
                   <strong className="block text-[#0F172A]">Chia theo loại File A / File B</strong>
@@ -360,26 +359,25 @@ export function BatchExportSection({
           </div>
         </div>
 
-        {/* Month & Year + Run Batch Trigger */}
-        <div className="border border-[#E2E8F0] bg-white p-5 lg:col-span-5 flex flex-col justify-between space-y-4">
+        <div className="ghn-card p-5 lg:col-span-5 flex flex-col justify-between space-y-4">
           <div>
-            <h2 className="text-base font-semibold text-[#0F172A]">
+            <h2 className="font-display text-base font-semibold text-[#0F172A]">
               03. Chọn Tháng / Năm và chạy hàng loạt
             </h2>
-            <p className="mt-1 text-xs text-[#475569]">
+            <p className="mt-1 text-xs text-[#64748B]">
               Tháng và Năm được áp dụng cho toàn bộ file trong gói .zip.
             </p>
 
             <div className="mt-4 grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#475569]">
-                  Tháng (2 chữ số) <span className="text-[#DC2626]">*</span>
+                  Tháng (2 chữ số) <span className="text-[#F26522]">*</span>
                 </label>
                 <select
                   value={selectedMonth}
                   onChange={(e) => onChangeMonth(e.target.value)}
                   disabled={running}
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A]"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                 >
                   <option value="">-- Chọn tháng --</option>
                   {MONTH_OPTIONS.map((m) => (
@@ -391,7 +389,7 @@ export function BatchExportSection({
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#475569]">
-                  Năm (4 chữ số) <span className="text-[#DC2626]">*</span>
+                  Năm (4 chữ số) <span className="text-[#F26522]">*</span>
                 </label>
                 <input
                   type="text"
@@ -401,20 +399,20 @@ export function BatchExportSection({
                   disabled={running}
                   onChange={(e) => onChangeYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder="VD: 2026"
-                  className="mt-1 w-full border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-mono text-[#0F172A]"
+                  className="ghn-input mt-1.5 min-h-[40px] w-full px-3 py-2 text-sm font-mono"
                 />
               </div>
             </div>
           </div>
 
-          <div className="border-t border-[#E2E8F0] pt-4 space-y-3">
+          <div className="border-t border-[#E5ECF2] pt-4 space-y-3">
             {!isMonthYearReady && (
-              <div className="text-xs font-medium text-[#DC2626]">
+              <div className="text-xs font-medium text-[#F26522]">
                 Vui lòng chọn Tháng (01–12) và Năm (4 chữ số) trước khi chạy.
               </div>
             )}
             {coverage.matchedPairs.length === 0 && (
-              <div className="text-xs font-medium text-[#DC2626]">
+              <div className="text-xs font-medium text-[#F26522]">
                 Không có khách hàng đã học nào xuất hiện trong file raw này.
               </div>
             )}
@@ -422,7 +420,7 @@ export function BatchExportSection({
               type="button"
               onClick={handleRunBatch}
               disabled={running || !isMonthYearReady || coverage.matchedPairs.length === 0}
-              className="flex w-full items-center justify-center gap-2 bg-[#1D4ED8] px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#004A70] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#003856] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
             >
               <Archive className="h-4 w-4" />
               {running
@@ -433,21 +431,20 @@ export function BatchExportSection({
         </div>
       </div>
 
-      {/* Live Progress Bar */}
       {running && progress && (
-        <div className="border border-[#CBD5E1] bg-white p-5 space-y-2.5">
+        <div className="ghn-card p-5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[#0F172A]">
-              Đang xử lý khách hàng <span className="font-mono text-[#1D4ED8]">{progress.mkh}</span> —{' '}
+              Đang xử lý khách hàng <span className="font-mono text-[#004A70]">{progress.mkh}</span> —{' '}
               {progress.customerName}
             </span>
-            <span className="font-mono text-[#475569] tabular-nums-mono">
+            <span className="font-mono text-[#64748B] tabular-nums-mono">
               {progress.current} / {progress.total}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden bg-[#E2E8F0]">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
             <div
-              className="h-full bg-[#1D4ED8] transition-all duration-150"
+              className="h-full rounded-full bg-[#004A70] transition-all duration-150"
               style={{
                 width: `${progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0}%`,
               }}
@@ -457,17 +454,16 @@ export function BatchExportSection({
       )}
 
       {batchError && (
-        <div className="flex items-start gap-2.5 border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+        <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
           <span>{batchError}</span>
         </div>
       )}
 
-      {/* Optional Pre-run / Post-run Coverage Lists */}
       {(showCoverageLists || summary) &&
         (coverage.zeroRowProfiles.length > 0 || coverage.unlearnedCustomers.length > 0) && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="border border-[#E2E8F0] bg-white p-4">
+            <div className="ghn-card p-4">
               <h3 className="text-sm font-semibold text-[#0F172A]">
                 Khách đã học nhưng tháng này 0 dòng trong raw ({coverage.zeroRowProfiles.length})
               </h3>
@@ -476,11 +472,11 @@ export function BatchExportSection({
                   Tất cả khách hàng đã học đều có phát sinh dữ liệu tháng này.
                 </p>
               ) : (
-                <div className="mt-2 max-h-48 overflow-y-auto border border-[#E2E8F0] divide-y divide-[#E2E8F0] text-xs">
+                <div className="mt-2.5 max-h-48 overflow-y-auto rounded-xl border border-[#E5ECF2] divide-y divide-[#F1F5F9] text-xs">
                   {coverage.zeroRowProfiles.map((p) => (
                     <div key={p.mkh} className="flex items-center justify-between px-3 py-2">
                       <span className="font-medium text-[#0F172A]">
-                        <span className="font-mono text-[#1D4ED8]">{p.mkh}</span> — {p.customerName}
+                        <span className="font-mono text-[#004A70]">{p.mkh}</span> — {p.customerName}
                       </span>
                       <span className="text-[#64748B]">0 dòng</span>
                     </div>
@@ -489,7 +485,7 @@ export function BatchExportSection({
               )}
             </div>
 
-            <div className="border border-[#E2E8F0] bg-white p-4">
+            <div className="ghn-card p-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#0F172A]">
                   Khách mới trong raw chưa học hồ sơ ({coverage.unlearnedCustomers.length})
@@ -498,7 +494,7 @@ export function BatchExportSection({
                   <button
                     type="button"
                     onClick={onGoToLearn}
-                    className="text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
+                    className="text-xs font-medium text-[#004A70] hover:underline whitespace-nowrap shrink-0"
                   >
                     Đi tới Học khách hàng
                   </button>
@@ -509,11 +505,11 @@ export function BatchExportSection({
                   Tất cả khách hàng trong file raw đều đã có hồ sơ học mẫu.
                 </p>
               ) : (
-                <div className="mt-2 max-h-48 overflow-y-auto border border-[#E2E8F0] divide-y divide-[#E2E8F0] text-xs">
+                <div className="mt-2.5 max-h-48 overflow-y-auto rounded-xl border border-[#E5ECF2] divide-y divide-[#F1F5F9] text-xs">
                   {coverage.unlearnedCustomers.map((c) => (
                     <div key={c.mkh} className="flex items-center justify-between px-3 py-2">
                       <span className="font-medium text-[#0F172A] truncate pr-2">
-                        <span className="font-mono text-[#D97706]">{c.mkh}</span> — {c.customerName}
+                        <span className="font-mono text-[#F26522]">{c.mkh}</span> — {c.customerName}
                       </span>
                       <span className="font-mono text-[#64748B] tabular-nums-mono whitespace-nowrap shrink-0">
                         {formatViNumber(c.rowCount)} dòng
@@ -526,20 +522,19 @@ export function BatchExportSection({
           </div>
         )}
 
-      {/* Batch Result Banner + Summary Table */}
       {summary && zipBuffer && (
-        <div className="space-y-5 border border-[#E2E8F0] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+        <div className="ghn-card space-y-5 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5ECF2] pb-4">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" />
               <div>
-                <h3 className="text-base font-bold text-[#0F172A]">
+                <h3 className="font-display text-base font-bold text-[#0F172A]">
                   Đã hoàn tất xuất hàng loạt Tháng {summary.month}/{summary.year}
                 </h3>
-                <p className="mt-0.5 text-xs text-[#475569] tabular-nums-mono">
+                <p className="mt-0.5 text-xs text-[#64748B] tabular-nums-mono">
                   Đã đóng gói {summary.totalFilesInZip} file (.xlsx) của {summary.processedItems.length} khách hàng ·{' '}
                   <span className="text-[#16A34A] font-medium">{counts.clean} sạch lỗi</span> ·{' '}
-                  <span className="text-[#D97706] font-medium">{counts.warning} có cảnh báo</span> ·{' '}
+                  <span className="text-[#F26522] font-medium">{counts.warning} có cảnh báo</span> ·{' '}
                   <span className="text-[#DC2626] font-medium">{counts.error} có lỗi công thức</span>
                 </p>
               </div>
@@ -548,7 +543,7 @@ export function BatchExportSection({
             <button
               type="button"
               onClick={handleDownloadZip}
-              className="inline-flex items-center gap-2 bg-[#0F766E] px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#F26522] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#DA5516] transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="h-4 w-4" />
               Tải gói .zip ({summary.zipFileName})
@@ -557,7 +552,7 @@ export function BatchExportSection({
 
           {logSaveMsg && (
             <div
-              className={`border p-3 text-xs ${
+              className={`rounded-xl border p-3 text-xs ${
                 logSaveMsg.type === 'ok'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
                   : 'border-red-200 bg-red-50 text-red-900'
@@ -567,16 +562,15 @@ export function BatchExportSection({
             </div>
           )}
 
-          {/* Filter & Batch Log Action */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-4 border-b border-[#E2E8F0] text-xs font-medium">
+            <div className="inline-flex items-center gap-1 rounded-xl bg-[#EDF4F8] p-1 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setStatusFilter('all')}
-                className={`border-b-2 pb-2 transition-colors ${
+                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
                   statusFilter === 'all'
-                    ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                    : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
                 Tất cả ({summary.processedItems.length})
@@ -584,10 +578,10 @@ export function BatchExportSection({
               <button
                 type="button"
                 onClick={() => setStatusFilter('issues')}
-                className={`border-b-2 pb-2 transition-colors ${
+                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
                   statusFilter === 'issues'
-                    ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                    : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
                 Có lỗi / cảnh báo ({counts.warning + counts.error})
@@ -595,10 +589,10 @@ export function BatchExportSection({
               <button
                 type="button"
                 onClick={() => setStatusFilter('clean')}
-                className={`border-b-2 pb-2 transition-colors ${
+                className={`rounded-lg px-3 py-1.5 transition-colors whitespace-nowrap ${
                   statusFilter === 'clean'
-                    ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                    : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                    ? 'bg-white text-[#004A70] shadow-xs font-semibold'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
                 Sạch lỗi ({counts.clean})
@@ -610,21 +604,20 @@ export function BatchExportSection({
                 type="button"
                 onClick={handleSaveAllBatchErrorsToLog}
                 disabled={savingLogsMkh === '__ALL__'}
-                className="inline-flex items-center gap-1.5 border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D2DDE6] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F7F9FB] disabled:opacity-50"
               >
-                <Flag className="h-3.5 w-3.5 text-[#DC2626]" />
+                <Flag className="h-3.5 w-3.5 text-[#F26522]" />
                 {savingLogsMkh === '__ALL__'
                   ? 'Đang ghi log...'
-                  : `Ghi tất cả ${counts.totalErrorCells} ô lỗi vào Nhật ký sai sót`}
+                  : `Ghi tất cả ${counts.totalErrorCells} ô lỗi vào Nhật ký`}
               </button>
             )}
           </div>
 
-          {/* Per-customer Summary Table */}
-          <div className="overflow-x-auto border border-[#E2E8F0]">
+          <div className="overflow-x-auto rounded-xl border border-[#E5ECF2]">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
+                <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] font-semibold text-[#64748B]">
                   <th className="px-3 py-2.5">MKH</th>
                   <th className="px-3 py-2.5">Tên khách hàng</th>
                   <th className="px-3 py-2.5 text-right">Số dòng</th>
@@ -633,7 +626,7 @@ export function BatchExportSection({
                   <th className="px-3 py-2.5 text-right">Chi tiết</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
+              <tbody className="divide-y divide-[#F1F5F9]">
                 {filteredItems.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-3 py-6 text-center text-[#64748B]">
@@ -658,11 +651,11 @@ export function BatchExportSection({
                             item.status === 'error'
                               ? 'bg-red-50/40'
                               : item.status === 'warning'
-                              ? 'bg-amber-50/40'
-                              : 'hover:bg-slate-50'
+                              ? 'bg-[#FFF4ED]/50'
+                              : 'hover:bg-[#F7F9FB]'
                           }
                         >
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-[#1D4ED8]">
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-[#004A70]">
                             {item.mkh}
                           </td>
                           <td className="px-3 py-2.5 font-medium text-[#0F172A]">
@@ -678,7 +671,7 @@ export function BatchExportSection({
                             {item.status === 'clean' ? (
                               <span className="font-medium text-[#16A34A]">Sạch lỗi (đã đóng gói A+B)</span>
                             ) : item.status === 'warning' ? (
-                              <span className="font-medium text-[#D97706]">
+                              <span className="font-medium text-[#F26522]">
                                 Cảnh báo:{' '}
                                 {[
                                   item.nameMismatchNote ? 'lệch tên' : null,
@@ -705,7 +698,7 @@ export function BatchExportSection({
                               <button
                                 type="button"
                                 onClick={() => setExpandedMkh(isExpanded ? null : item.mkh)}
-                                className="font-medium text-[#1D4ED8] hover:underline"
+                                className="font-medium text-[#004A70] hover:underline"
                               >
                                 {isExpanded ? 'Thu gọn' : 'Xem chi tiết'}
                               </button>
@@ -715,18 +708,18 @@ export function BatchExportSection({
                           </td>
                         </tr>
                         {isExpanded && (
-                          <tr key={`${item.mkh}-detail`} className="bg-[#F8FAFC]">
+                          <tr key={`${item.mkh}-detail`} className="bg-[#F7F9FB]">
                             <td colSpan={6} className="p-4 space-y-3">
                               <div className="space-y-1 text-xs text-[#334155]">
                                 {item.nameMismatchNote && (
                                   <div>
-                                    <strong className="text-[#D97706]">Lệch tên:</strong>{' '}
+                                    <strong className="text-[#F26522]">Lệch tên:</strong>{' '}
                                     {item.nameMismatchNote}
                                   </div>
                                 )}
                                 {item.missingMappingCount > 0 && (
                                   <div>
-                                    <strong className="text-[#D97706]">Lệch cột A:AO:</strong> Có{' '}
+                                    <strong className="text-[#F26522]">Lệch cột A:AO:</strong> Có{' '}
                                     {item.missingMappingCount} cột trong hồ sơ không tìm thấy tiêu đề tương ứng trong file raw.
                                   </div>
                                 )}
@@ -737,7 +730,7 @@ export function BatchExportSection({
                                 ))}
                                 {item.auditReport?.bkRangeWarnings.map((w, idx) => (
                                   <div key={idx}>
-                                    <strong className="text-[#D97706]">Cảnh báo BK:</strong> {w}
+                                    <strong className="text-[#F26522]">Cảnh báo BK:</strong> {w}
                                   </div>
                                 ))}
                                 {item.fatalError && (
@@ -757,28 +750,28 @@ export function BatchExportSection({
                                       type="button"
                                       onClick={() => handleSaveCustomerErrorsToLog(item)}
                                       disabled={savingLogsMkh === item.mkh}
-                                      className="inline-flex items-center gap-1.5 border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-slate-50"
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D2DDE6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-[#F7F9FB]"
                                     >
-                                      <Flag className="h-3 w-3 text-[#DC2626]" />
+                                      <Flag className="h-3 w-3 text-[#F26522]" />
                                       {savingLogsMkh === item.mkh
                                         ? 'Đang ghi...'
                                         : 'Ghi vào Nhật ký sai sót'}
                                     </button>
                                   </div>
-                                  <div className="max-h-48 overflow-auto border border-[#E2E8F0] bg-white">
+                                  <div className="max-h-48 overflow-auto rounded-xl border border-[#E5ECF2] bg-white">
                                     <table className="w-full border-collapse text-left text-[11px]">
                                       <thead>
-                                        <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
+                                        <tr className="border-b border-[#E5ECF2] bg-[#F7F9FB] text-[#64748B]">
                                           <th className="px-2.5 py-1.5">Sheet / Ô</th>
                                           <th className="px-2.5 py-1.5">Cột</th>
                                           <th className="px-2.5 py-1.5">Mã lỗi</th>
                                           <th className="px-2.5 py-1.5">Chẩn đoán</th>
                                         </tr>
                                       </thead>
-                                      <tbody className="divide-y divide-[#E2E8F0]">
+                                      <tbody className="divide-y divide-[#F1F5F9]">
                                         {item.auditReport.errorCells.slice(0, 25).map((ec, idx) => (
                                           <tr key={idx}>
-                                            <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[#1D4ED8]">
+                                            <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[#004A70]">
                                               {ec.sheetName}!{ec.address}
                                             </td>
                                             <td className="px-2.5 py-1.5">{ec.colHeader}</td>

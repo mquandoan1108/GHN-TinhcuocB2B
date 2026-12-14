@@ -1,0 +1,369 @@
+{
+  "entities": {
+    "AllowedMember": {
+      "title": "AllowedMember",
+      "description": "Approved team member permitted to access and edit the shared customer profile workspace.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google email of the team member.",
+          "minLength": 5,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name for the team member.",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Access level in the shared workspace."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the admin who granted access.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "description": "Email of the admin who granted access.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when access was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership record was last updated."
+        }
+      },
+      "required": ["email", "role", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Learned freight billing profile metadata and formula configuration for a customer MKH.",
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "description": "Deterministic alphanumeric document ID derived from MKH.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mkh": {
+          "type": "string",
+          "description": "Customer code (MKH).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer display name.",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "learnedAt": {
+          "type": "string",
+          "description": "ISO timestamp of when the profile was learned.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sourceFileName": {
+          "type": "string",
+          "description": "Original Excel template filename.",
+          "minLength": 1,
+          "maxLength": 260
+        },
+        "dataBiSheetName": {
+          "type": "string",
+          "description": "DATA BI sheet name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "bkSheetName": {
+          "type": "string",
+          "description": "Statement (BK) sheet name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "dataBiHeaderRow": {
+          "type": "number",
+          "description": "1-based header row index in DATA BI."
+        },
+        "dataBiStartRow": {
+          "type": "number",
+          "description": "1-based first data row index in DATA BI."
+        },
+        "rawHeaders": {
+          "type": "array",
+          "description": "Header names for columns A through AO."
+        },
+        "mkhColIndex": {
+          "type": "number",
+          "description": "1-based column index for MKH (1..41)."
+        },
+        "nameColIndex": {
+          "type": "number",
+          "description": "1-based column index for customer name (1..41)."
+        },
+        "splitRule": {
+          "type": "object",
+          "description": "Rule for splitting combined MKH and customer name."
+        },
+        "formulaColumns": {
+          "type": "array",
+          "description": "Learned formula column definitions from column AP onward."
+        },
+        "referenceSheetNames": {
+          "type": "array",
+          "description": "Reference lookup sheet names in the workbook."
+        },
+        "bkMeta": {
+          "type": "object",
+          "description": "Extracted BK template structure metadata."
+        },
+        "rawRowCountInLearnedFile": {
+          "type": "number",
+          "description": "Number of data rows in the learned workbook."
+        },
+        "calcConfig": {
+          "type": "object",
+          "description": "Optional calibrated HyperFormula engine config."
+        },
+        "learningCalibration": {
+          "type": "object",
+          "description": "Optional calibration accuracy report from learning."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Warnings detected during learning."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of compressed binary payload chunks in the chunks subcollection."
+        },
+        "payloadVersion": {
+          "type": "number",
+          "description": "Schema version for compressed workbook chunks."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the team member who created the profile.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the team member who last updated the profile.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "description": "Email of the team member who last updated the profile.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "profileId",
+        "mkh",
+        "customerName",
+        "learnedAt",
+        "sourceFileName",
+        "dataBiSheetName",
+        "bkSheetName",
+        "dataBiHeaderRow",
+        "dataBiStartRow",
+        "rawHeaders",
+        "mkhColIndex",
+        "nameColIndex",
+        "splitRule",
+        "formulaColumns",
+        "referenceSheetNames",
+        "bkMeta",
+        "rawRowCountInLearnedFile",
+        "warnings",
+        "chunkCount",
+        "payloadVersion",
+        "createdByUid",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileChunk": {
+      "title": "ProfileChunk",
+      "description": "Compressed chunk of template workbook base64 and self-test snapshot payload.",
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "description": "Parent CustomerProfile ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "number",
+          "description": "0-based sequential chunk index."
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 slice of deflate-compressed workbook & snapshot JSON.",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the creator.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was stored."
+        }
+      },
+      "required": ["profileId", "index", "data", "createdByUid", "createdAt"]
+    },
+    "ErrorLogEntry": {
+      "title": "ErrorLogEntry",
+      "description": "Reconciliation discrepancy or formula error log shared across the team.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique error log entry identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "description": "Original ISO timestamp of the discrepancy record.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "mkh": {
+          "type": "string",
+          "description": "Customer code (MKH).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer name.",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "sheetName": {
+          "type": "string",
+          "description": "Sheet name where discrepancy occurred.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cellOrColumn": {
+          "type": "string",
+          "description": "Cell address or column label.",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "calculatedValue": {
+          "type": "string",
+          "description": "Calculated value produced by the engine.",
+          "maxLength": 500
+        },
+        "expectedValue": {
+          "type": "string",
+          "description": "Expected value from reference file.",
+          "maxLength": 500
+        },
+        "reasonOrRule": {
+          "type": "string",
+          "description": "Diagnosed cause or rule adjustment note.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "source": {
+          "type": "string",
+          "enum": ["self_test", "export_audit", "manual"],
+          "description": "Origin of the error log entry."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the team member who logged the entry.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByEmail": {
+          "type": "string",
+          "description": "Email of the team member who logged the entry.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "clientCreatedAt",
+        "mkh",
+        "customerName",
+        "sheetName",
+        "cellOrColumn",
+        "calculatedValue",
+        "expectedValue",
+        "reasonOrRule",
+        "source",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/allowedMembers/{memberEmail}": {
+      "schema": { "$ref": "#/entities/AllowedMember" },
+      "description": "Team member email allowlist controlling shared workspace access."
+    },
+    "/customerProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Shared customer profiles learned from reference Excel workbooks."
+    },
+    "/customerProfiles/{profileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ProfileChunk" },
+      "description": "Compressed template workbook and self-test snapshot chunks belonging to a customer profile."
+    },
+    "/errorLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ErrorLogEntry" },
+      "description": "Shared reconciliation error logs and system-wide formula rules."
+    }
+  }
+}
