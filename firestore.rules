@@ -32,7 +32,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return hasVerifiedEmail() && callerEmail() == 'minhquantyt1108@gmail.com';
+      return hasVerifiedEmail() && (
+        callerEmail() == 'doanminhquan1108@gmail.com' ||
+        callerEmail() == 'minhquantyt1108@gmail.com'
+      );
     }
 
     function isAdmin() {

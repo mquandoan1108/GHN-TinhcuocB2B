@@ -1,9 +1,15 @@
-import type { BackupPayload, CustomerProfile, ErrorLogEntry } from '../types/domain';
+import type {
+  BackupPayload,
+  ConfirmedDiscrepancyRule,
+  CustomerProfile,
+  ErrorLogEntry,
+} from '../types/domain';
 
 const DB_NAME = 'doi_soat_bang_ke_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PROFILES = 'profiles';
 const STORE_ERROR_LOGS = 'errorLogs';
+const STORE_CONFIRMED_RULES = 'confirmedRules';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,6 +21,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_ERROR_LOGS)) {
         db.createObjectStore(STORE_ERROR_LOGS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_CONFIRMED_RULES)) {
+        db.createObjectStore(STORE_CONFIRMED_RULES, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -198,13 +207,75 @@ export async function deleteErrorLog(id: string): Promise<void> {
   await withStore(STORE_ERROR_LOGS, 'readwrite', (s) => s.delete(id));
 }
 
+export async function getAllConfirmedRules(): Promise<ConfirmedDiscrepancyRule[]> {
+  const list = await withStore<ConfirmedDiscrepancyRule[]>(
+    STORE_CONFIRMED_RULES,
+    'readonly',
+    (s) => s.getAll()
+  );
+  return list.sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
+}
+
+export async function saveConfirmedRulesBatch(
+  rules: ConfirmedDiscrepancyRule[]
+): Promise<{ addedCount: number; updatedCount: number }> {
+  if (rules.length === 0) return { addedCount: 0, updatedCount: 0 };
+
+  const existing = await getAllConfirmedRules();
+  const existingById = new Map(existing.map((r) => [r.id, r]));
+  const existingByKey = new Map(existing.map((r) => [r.ruleKey, r]));
+
+  const toWrite: ConfirmedDiscrepancyRule[] = [];
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (const r of rules) {
+    const matchByKey = existingByKey.get(r.ruleKey);
+    const id = matchByKey?.id ?? r.id;
+    if (existingById.has(id)) {
+      updatedCount++;
+    } else {
+      addedCount++;
+    }
+    toWrite.push({ ...r, id });
+  }
+
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CONFIRMED_RULES, 'readwrite');
+    const store = tx.objectStore(STORE_CONFIRMED_RULES);
+    for (const item of toWrite) {
+      store.put(item);
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Không thể lưu quy tắc xác nhận vào IndexedDB'));
+    };
+  });
+
+  return { addedCount, updatedCount };
+}
+
+export async function deleteConfirmedRule(ruleId: string): Promise<void> {
+  await withStore(STORE_CONFIRMED_RULES, 'readwrite', (s) => s.delete(ruleId));
+}
+
 export async function exportFullBackup(): Promise<BackupPayload> {
-  const [profiles, errorLogs] = await Promise.all([getAllProfiles(), getAllErrorLogs()]);
+  const [profiles, errorLogs, confirmedRules] = await Promise.all([
+    getAllProfiles(),
+    getAllErrorLogs(),
+    getAllConfirmedRules(),
+  ]);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
     profiles,
     errorLogs,
+    confirmedRules,
   };
 }
 
@@ -226,16 +297,27 @@ export async function importFullBackup(
     (l) => l && typeof l.id === 'string' && typeof l.mkh === 'string'
   );
 
+  const rulesToWrite = (payload.confirmedRules ?? []).filter(
+    (r) => r && typeof r.id === 'string' && typeof r.diagnosedCause === 'string'
+  );
+
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_PROFILES, STORE_ERROR_LOGS], 'readwrite');
+    const tx = db.transaction(
+      [STORE_PROFILES, STORE_ERROR_LOGS, STORE_CONFIRMED_RULES],
+      'readwrite'
+    );
     const pStore = tx.objectStore(STORE_PROFILES);
     const lStore = tx.objectStore(STORE_ERROR_LOGS);
+    const rStore = tx.objectStore(STORE_CONFIRMED_RULES);
 
     for (const p of profilesToWrite) {
       pStore.put(p);
     }
     for (const l of logsToWrite) {
       lStore.put(l);
+    }
+    for (const r of rulesToWrite) {
+      rStore.put(r);
     }
 
     tx.oncomplete = () => {

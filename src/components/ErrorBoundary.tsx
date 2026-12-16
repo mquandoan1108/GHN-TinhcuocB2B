@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, HardDrive, RotateCcw } from 'lucide-react';
 import type { FirestoreErrorInfo } from '../firebase';
+import { activateManualLocalFallback } from '../storage/cloudStorage';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -38,6 +39,17 @@ export class ErrorBoundary extends React.Component<
     };
   }
 
+  handleContinueLocal = () => {
+    activateManualLocalFallback(
+      'Đã chuyển sang dữ liệu cục bộ trên trình duyệt sau khi phát sinh lỗi đồng bộ Firebase.'
+    );
+    this.setState({
+      hasError: false,
+      errorMessage: '',
+      parsedInfo: null,
+    });
+  };
+
   render() {
     if (!this.state.hasError) {
       return this.props.children;
@@ -68,8 +80,8 @@ export class ErrorBoundary extends React.Component<
                 {isQuotaError
                   ? 'Hạn mức đọc/ghi miễn phí của Firestore đã tạm hết và sẽ tự đặt lại vào ngày hôm sau.'
                   : isPermissionError
-                  ? 'Tài khoản hiện tại chưa được cấp quyền hoặc phiên đăng nhập đã thay đổi. Vui lòng kiểm tra lại quyền thành viên hoặc tải lại trang.'
-                  : 'Đã phát sinh lỗi khi đồng bộ dữ liệu với Firebase. Vui lòng tải lại ứng dụng để thử lại.'}
+                  ? 'Tài khoản hiện tại chưa được cấp quyền trên máy chủ Firebase hoặc quy tắc bảo mật chưa cập nhật. Bạn vẫn có thể tiếp tục làm việc bằng dữ liệu cục bộ trên trình duyệt.'
+                  : 'Đã phát sinh lỗi khi đồng bộ dữ liệu với Firebase. Bạn có thể tải lại trang hoặc dùng chế độ cục bộ.'}
               </p>
 
               {this.state.parsedInfo && (
@@ -87,14 +99,24 @@ export class ErrorBoundary extends React.Component<
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="mt-5 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#004A70] px-4 py-2 text-sm font-semibold text-white hover:bg-[#003856] transition-colors"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Tải lại ứng dụng
-              </button>
+              <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={this.handleContinueLocal}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F26522] px-4 py-2 text-sm font-semibold text-white hover:bg-[#DA5516] transition-colors"
+                >
+                  <HardDrive className="h-4 w-4" />
+                  Dùng dữ liệu cục bộ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#D2DDE6] bg-white px-4 py-2 text-sm font-semibold text-[#004A70] hover:bg-[#EDF4F8] transition-colors"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Tải lại ứng dụng
+                </button>
+              </div>
             </div>
           </div>
         </div>

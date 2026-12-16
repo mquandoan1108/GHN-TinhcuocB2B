@@ -23,9 +23,10 @@ import {
   ALLOWED_EMAIL_MAX_LENGTH,
   ALLOWED_EMAIL_REGEX,
   auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  BOOTSTRAPPED_ADMIN_EMAILS,
   db,
-  handleFirestoreError,
+  isBootstrappedAdminEmail,
+  logFirestoreFallback,
   OperationType,
 } from '../firebase';
 
@@ -69,7 +70,14 @@ export function TeamMembersModal({ isOpen, onClose }: TeamMembersModalProps) {
       loaded.sort((a, b) => a.email.localeCompare(b.email));
       setMembers(loaded);
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'allowedMembers');
+      const { kind } = logFirestoreFallback(error, OperationType.LIST, 'allowedMembers');
+      setFeedback({
+        type: 'err',
+        text:
+          kind === 'permission'
+            ? 'Không thể đọc danh sách thành viên do quy tắc Firestore trên máy chủ chưa được cập nhật cho tài khoản này.'
+            : 'Không thể tải danh sách thành viên từ Firebase lúc này.',
+      });
     } finally {
       setLoading(false);
     }
@@ -149,7 +157,14 @@ export function TeamMembersModal({ isOpen, onClose }: TeamMembersModalProps) {
       setRoleInput('member');
       await loadMembers();
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, docPath);
+      const { kind } = logFirestoreFallback(error, OperationType.WRITE, docPath);
+      setFeedback({
+        type: 'err',
+        text:
+          kind === 'permission'
+            ? 'Không đủ quyền lưu thành viên trên máy chủ Firebase. Vui lòng kiểm tra quy tắc Firestore.'
+            : 'Không thể lưu thay đổi thành viên lên Firebase lúc này.',
+      });
     } finally {
       setBusy(false);
     }
@@ -168,7 +183,14 @@ export function TeamMembersModal({ isOpen, onClose }: TeamMembersModalProps) {
       });
       await loadMembers();
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, docPath);
+      const { kind } = logFirestoreFallback(error, OperationType.DELETE, docPath);
+      setFeedback({
+        type: 'err',
+        text:
+          kind === 'permission'
+            ? 'Không đủ quyền xoá thành viên trên máy chủ Firebase.'
+            : 'Không thể thu hồi quyền trên Firebase lúc này.',
+      });
     } finally {
       setBusy(false);
     }
@@ -289,33 +311,38 @@ export function TeamMembersModal({ isOpen, onClose }: TeamMembersModalProps) {
         )}
 
         <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1">
-          <div className="flex items-center justify-between rounded-xl border border-[#E5ECF2] bg-[#EDF4F8]/60 px-3.5 py-2.5">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-semibold text-[#004A70] truncate">
-                  {BOOTSTRAPPED_ADMIN_EMAIL}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-[#004A70] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                  <ShieldCheck className="h-3 w-3" />
-                  Chủ kho
-                </span>
+          {BOOTSTRAPPED_ADMIN_EMAILS.map((adminEmail) => (
+            <div
+              key={adminEmail}
+              className="flex items-center justify-between rounded-xl border border-[#E5ECF2] bg-[#EDF4F8]/60 px-3.5 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-semibold text-[#004A70] truncate">
+                    {adminEmail}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#004A70] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    <ShieldCheck className="h-3 w-3" />
+                    Chủ kho
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#64748B]">Quản trị viên mặc định</div>
               </div>
-              <div className="text-[11px] text-[#64748B]">Quản trị viên mặc định</div>
             </div>
-          </div>
+          ))}
 
           {loading ? (
             <div className="flex items-center justify-center py-6 text-xs text-[#64748B]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#004A70]" />
               Đang tải danh sách thành viên...
             </div>
-          ) : members.length === 0 ? (
+          ) : members.filter((m) => !isBootstrappedAdminEmail(m.email)).length === 0 ? (
             <p className="py-4 text-center text-xs text-[#64748B]">
               Chưa có thành viên phụ nào được thêm. Nhập email Google phía trên để chia sẻ kho dữ liệu.
             </p>
           ) : (
             members
-              .filter((m) => m.email !== BOOTSTRAPPED_ADMIN_EMAIL)
+              .filter((m) => !isBootstrappedAdminEmail(m.email))
               .map((member) => (
                 <div
                   key={member.email}

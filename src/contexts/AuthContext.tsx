@@ -17,12 +17,17 @@ import {
   ALLOWED_EMAIL_MAX_LENGTH,
   ALLOWED_EMAIL_REGEX,
   auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   googleProvider,
-  handleFirestoreError,
+  isBootstrappedAdminEmail,
+  logFirestoreFallback,
   OperationType,
 } from '../firebase';
+import {
+  activateManualLocalFallback,
+  resetCloudFallbackStatus,
+  subscribeCloudFallback,
+} from '../storage/cloudStorage';
 
 export type AccessState =
   | 'loading'
@@ -36,11 +41,14 @@ interface AuthContextValue {
   user: User | null;
   accessState: AccessState;
   isAdmin: boolean;
+  isLocalFallbackMode: boolean;
   authError: string | null;
   signingIn: boolean;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   recheckAccess: () => Promise<void>;
+  enterLocalFallbackMode: (reasonMessage?: string) => void;
+  exitLocalFallbackMode: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -50,8 +58,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessState, setAccessState] = useState<AccessState>('loading');
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isLocalFallbackMode, setIsLocalFallbackMode] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+
+  const enterLocalFallbackMode = useCallback((reasonMessage?: string) => {
+    setIsLocalFallbackMode(true);
+    activateManualLocalFallback(reasonMessage);
+  }, []);
 
   const verifyUserMembership = useCallback(async (currentUser: User | null) => {
     if (!currentUser) {
@@ -72,9 +86,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
+    if (isBootstrappedAdminEmail(emailLower)) {
       setIsAdmin(true);
       setAccessState('authorized');
+      setIsLocalFallbackMode(false);
+      resetCloudFallbackStatus();
       return;
     }
 
@@ -90,14 +106,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = snap.data() as { role?: string } | undefined;
       setIsAdmin(data?.role === 'admin');
       setAccessState('authorized');
+      setIsLocalFallbackMode(false);
+      resetCloudFallbackStatus();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.toLowerCase().includes('permission') || message.toLowerCase().includes('insufficient')) {
-        handleFirestoreError(error, OperationType.GET, memberPath);
-      }
-      setAuthError('Không thể kiểm tra quyền thành viên trên Firebase. Vui lòng thử lại.');
+      const { kind } = logFirestoreFallback(error, OperationType.GET, memberPath);
+      const fallbackMsg =
+        kind === 'permission'
+          ? 'Không đủ quyền kiểm tra thành viên trên Firebase (quy tắc máy chủ chưa cập nhật hoặc tài khoản chưa được cấp quyền). Đã chuyển sang dữ liệu cục bộ trên trình duyệt.'
+          : kind === 'quota'
+          ? 'Firebase đã vượt hạn mức hôm nay. Đã chuyển sang dữ liệu cục bộ trên trình duyệt.'
+          : 'Không thể kết nối Firebase để kiểm tra quyền. Đã chuyển sang dữ liệu cục bộ trên trình duyệt.';
+      setAuthError(fallbackMsg);
       setIsAdmin(false);
-      setAccessState('unauthorized');
+      setAccessState('authorized');
+      setIsLocalFallbackMode(true);
+      activateManualLocalFallback(fallbackMsg);
     }
   }, []);
 
@@ -106,10 +129,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setAuthReady(true);
       setAuthError(null);
+      if (nextUser) {
+        setIsLocalFallbackMode(false);
+      }
       void verifyUserMembership(nextUser);
     });
     return unsubscribe;
   }, [verifyUserMembership]);
+
+  useEffect(() => {
+    return subscribeCloudFallback((nextStatus) => {
+      if (nextStatus.active) {
+        setIsLocalFallbackMode(true);
+      }
+    });
+  }, []);
 
   const signInWithGoogle = useCallback(async () => {
     setSigningIn(true);
@@ -134,13 +168,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    setIsLocalFallbackMode(false);
+    resetCloudFallbackStatus();
     await signOut(auth);
   }, []);
 
   const recheckAccess = useCallback(async () => {
     setAuthError(null);
+    setIsLocalFallbackMode(false);
+    resetCloudFallbackStatus();
     await verifyUserMembership(auth.currentUser);
   }, [verifyUserMembership]);
+
+  const exitLocalFallbackMode = useCallback(async () => {
+    await recheckAccess();
+  }, [recheckAccess]);
 
   return (
     <AuthContext.Provider
@@ -149,11 +191,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         accessState,
         isAdmin,
+        isLocalFallbackMode,
         authError,
         signingIn,
         signInWithGoogle,
         signOutUser,
         recheckAccess,
+        enterLocalFallbackMode,
+        exitLocalFallbackMode,
       }}
     >
       {children}

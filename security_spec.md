@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 
 1. **Verified Team Gate**: Unauthenticated users and users with `email_verified != true` cannot read, list, create, update, or delete any document in `allowedMembers`, `customerProfiles`, `chunks`, or `errorLogs`.
-2. **Email Allowlist Enforcement**: Only the bootstrapped admin (`minhquantyt1108@gmail.com`) or users whose verified lowercase email exists as a document in `/allowedMembers/{email}` can read or write shared team collections (`customerProfiles`, `chunks`, `errorLogs`).
+2. **Email Allowlist Enforcement**: Only the bootstrapped admins (`doanminhquan1108@gmail.com`, `minhquantyt1108@gmail.com`) or users whose verified lowercase email exists as a document in `/allowedMembers/{email}` can read or write shared team collections (`customerProfiles`, `chunks`, `errorLogs`, `confirmedDiscrepancyRules`).
 3. **PII Isolation on `allowedMembers`**: Only admins can list or modify `/allowedMembers`. Non-admin signed-in users may only `get` their own `/allowedMembers/$(callerEmail)` record to check access status.
 4. **Master Gate on `chunks`**: A chunk in `/customerProfiles/{profileId}/chunks/{chunkId}` can only be created, read, or deleted if the parent `/customerProfiles/{profileId}` document exists (or `existsAfter` during atomic batch creation) and `chunk.profileId == profileId`.
 5. **Immutable Audit & Strict Schema**: Every write uses explicit `hasAll`/`hasOnly` field sets, strict `.size()` limits, server timestamps (`request.time`), immutable `createdAt`/`createdByUid`/`addedByUid`, and action-scoped `affectedKeys().hasOnly(...)` on updates.

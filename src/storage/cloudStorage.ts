@@ -21,13 +21,27 @@ import type {
   LearningCalibrationReport,
   SelfTestCellSnapshot,
 } from '../types/domain';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  auth,
+  db,
+  logFirestoreFallback,
+  OperationType,
+  type FirestoreFailureKind,
+} from '../firebase';
+import {
+  deleteConfirmedRule as deleteLocalConfirmedRule,
   deleteErrorLog as deleteLocalErrorLog,
   deleteProfile as deleteLocalProfile,
+  ensureDefaultGlobalRules as ensureDefaultGlobalRulesLocal,
+  exportFullBackup as exportFullBackupLocal,
+  getAllConfirmedRules as getLocalConfirmedRules,
   getAllErrorLogs as getLocalErrorLogs,
   getAllProfiles as getLocalProfiles,
+  importFullBackup as importFullBackupLocal,
+  renameProfile as renameLocalProfile,
+  saveConfirmedRulesBatch as saveLocalConfirmedRulesBatch,
   saveErrorLog as saveLocalErrorLog,
+  saveErrorLogsBatch as saveLocalErrorLogsBatch,
   saveProfile as saveLocalProfile,
 } from './indexedDb';
 
@@ -37,6 +51,94 @@ const MAX_CHUNKS_PER_PROFILE = 100;
 const INITIAL_SYNC_FLAG_KEY = 'dsbk_initial_cloud_sync_done_v1';
 const GLOBAL_DASH_ZERO_SEEDED_KEY = 'dsbk_cloud_seeded_global_dash_zero_v1';
 const GLOBAL_MAX_ROWS_SEEDED_KEY = 'dsbk_cloud_seeded_global_max_rows_v1';
+
+export interface CloudSyncFallbackStatus {
+  active: boolean;
+  kind: FirestoreFailureKind | null;
+  message: string | null;
+  path: string | null;
+}
+
+let fallbackStatus: CloudSyncFallbackStatus = {
+  active: false,
+  kind: null,
+  message: null,
+  path: null,
+};
+
+const fallbackListeners = new Set<(status: CloudSyncFallbackStatus) => void>();
+
+function notifyFallbackListeners() {
+  for (const listener of fallbackListeners) {
+    try {
+      listener(fallbackStatus);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function getCloudFallbackStatus(): CloudSyncFallbackStatus {
+  return fallbackStatus;
+}
+
+export function subscribeCloudFallback(
+  listener: (status: CloudSyncFallbackStatus) => void
+): () => void {
+  fallbackListeners.add(listener);
+  return () => {
+    fallbackListeners.delete(listener);
+  };
+}
+
+export function resetCloudFallbackStatus(): void {
+  fallbackStatus = { active: false, kind: null, message: null, path: null };
+  notifyFallbackListeners();
+}
+
+export function activateManualLocalFallback(reasonMessage?: string): void {
+  fallbackStatus = {
+    active: true,
+    kind: 'offline',
+    message:
+      reasonMessage ??
+      'Đang làm việc ở chế độ cục bộ trên trình duyệt. Dữ liệu chỉ lưu trên máy này cho đến khi kết nối lại Firebase.',
+    path: null,
+  };
+  notifyFallbackListeners();
+}
+
+function formatFallbackMessage(kind: FirestoreFailureKind): string {
+  if (kind === 'permission') {
+    return 'Tài khoản hiện tại chưa được cấp quyền đồng bộ trên máy chủ Firebase (hoặc quy tắc bảo mật chưa cập nhật). Ứng dụng đã tự chuyển sang dùng dữ liệu cục bộ trên trình duyệt.';
+  }
+  if (kind === 'quota') {
+    return 'Hạn mức đọc/ghi miễn phí Firebase hôm nay đã tạm hết. Ứng dụng đã tự chuyển sang dùng dữ liệu cục bộ trên trình duyệt.';
+  }
+  if (kind === 'offline') {
+    return 'Không thể kết nối tới Firebase (mất mạng hoặc ngoại tuyến). Ứng dụng đã tự chuyển sang dùng dữ liệu cục bộ trên trình duyệt.';
+  }
+  return 'Đồng bộ Firebase gặp sự cố tạm thời. Ứng dụng đã tự chuyển sang dùng dữ liệu cục bộ trên trình duyệt.';
+}
+
+function triggerLocalFallback(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  const { kind } = logFirestoreFallback(error, operationType, path);
+  fallbackStatus = {
+    active: true,
+    kind,
+    message: formatFallbackMessage(kind),
+    path,
+  };
+  notifyFallbackListeners();
+}
+
+function shouldUseLocalOnly(): boolean {
+  return fallbackStatus.active || !auth.currentUser?.uid;
+}
 
 interface CloudCustomerProfileDoc {
   profileId: string;
@@ -221,20 +323,20 @@ async function decompressProfileChunks(
     return { templateWorkbookBase64: '', selfTestSnapshots: [] };
   }
   const chunksPath = `customerProfiles/${profileId}/chunks`;
+  const snap = await getDocs(query(collection(db, 'customerProfiles', profileId, 'chunks'), limit(120)));
+  const ordered = snap.docs
+    .map((d) => d.data() as { index?: number; data?: string })
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  const joinedBase64 = ordered.map((c) => c.data ?? '').join('');
+  if (!joinedBase64) {
+    return { templateWorkbookBase64: '', selfTestSnapshots: [] };
+  }
+  const zip = await JSZip.loadAsync(joinedBase64, { base64: true });
+  const jsonFile = zip.file('payload.json');
+  if (!jsonFile) {
+    return { templateWorkbookBase64: '', selfTestSnapshots: [] };
+  }
   try {
-    const snap = await getDocs(query(collection(db, 'customerProfiles', profileId, 'chunks'), limit(120)));
-    const ordered = snap.docs
-      .map((d) => d.data() as { index?: number; data?: string })
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    const joinedBase64 = ordered.map((c) => c.data ?? '').join('');
-    if (!joinedBase64) {
-      return { templateWorkbookBase64: '', selfTestSnapshots: [] };
-    }
-    const zip = await JSZip.loadAsync(joinedBase64, { base64: true });
-    const jsonFile = zip.file('payload.json');
-    if (!jsonFile) {
-      return { templateWorkbookBase64: '', selfTestSnapshots: [] };
-    }
     const parsed = JSON.parse(await jsonFile.async('string')) as {
       templateWorkbookBase64?: string;
       selfTestSnapshots?: SelfTestCellSnapshot[];
@@ -244,7 +346,8 @@ async function decompressProfileChunks(
       selfTestSnapshots: Array.isArray(parsed.selfTestSnapshots) ? parsed.selfTestSnapshots : [],
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, chunksPath);
+    logFirestoreFallback(error, OperationType.LIST, chunksPath);
+    return { templateWorkbookBase64: '', selfTestSnapshots: [] };
   }
 }
 
@@ -336,195 +439,193 @@ function buildSanitizedProfileBase(
 }
 
 export async function getAllProfilesCloud(): Promise<CustomerProfile[]> {
-  const path = 'customerProfiles';
-  let snapDocs: CloudCustomerProfileDoc[] = [];
-  try {
-    const snap = await getDocs(query(collection(db, 'customerProfiles'), limit(500)));
-    snapDocs = snap.docs.map((d) => d.data() as CloudCustomerProfileDoc);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  if (shouldUseLocalOnly()) {
+    return getLocalProfiles();
   }
 
+  const path = 'customerProfiles';
   let localCache: CustomerProfile[] = [];
   try {
     localCache = await getLocalProfiles();
   } catch {
     localCache = [];
   }
-  const localByMkh = new Map(localCache.map((p) => [p.mkh, p]));
 
-  const hydrated: CustomerProfile[] = await Promise.all(
-    snapDocs.map(async (docData) => {
-      const cloudUpdatedIso = timestampToIso(docData.updatedAt, docData.learnedAt);
-      const cached = localByMkh.get(docData.mkh);
-      const canReuseCachedPayload =
-        cached &&
-        cached.updatedAt === cloudUpdatedIso &&
-        cached.learnedAt === docData.learnedAt &&
-        (docData.chunkCount === 0 || Boolean(cached.templateWorkbookBase64));
-
-      const payload = canReuseCachedPayload
-        ? {
-            templateWorkbookBase64: cached.templateWorkbookBase64,
-            selfTestSnapshots: cached.selfTestSnapshots ?? [],
-          }
-        : await decompressProfileChunks(docData.profileId, docData.chunkCount ?? 0);
-
-      const fullProfile: CustomerProfile = {
-        mkh: docData.mkh,
-        customerName: docData.customerName,
-        learnedAt: docData.learnedAt,
-        updatedAt: cloudUpdatedIso,
-        sourceFileName: docData.sourceFileName,
-        dataBiSheetName: docData.dataBiSheetName,
-        bkSheetName: docData.bkSheetName,
-        dataBiHeaderRow: docData.dataBiHeaderRow,
-        dataBiStartRow: docData.dataBiStartRow,
-        rawHeaders: docData.rawHeaders ?? [],
-        mkhColIndex: docData.mkhColIndex,
-        nameColIndex: docData.nameColIndex,
-        splitRule: docData.splitRule,
-        formulaColumns: docData.formulaColumns ?? [],
-        referenceSheetNames: docData.referenceSheetNames ?? [],
-        bkMeta: docData.bkMeta,
-        templateWorkbookBase64: payload.templateWorkbookBase64,
-        rawRowCountInLearnedFile: docData.rawRowCountInLearnedFile ?? 0,
-        selfTestSnapshots: payload.selfTestSnapshots,
-        ...(docData.calcConfig ? { calcConfig: docData.calcConfig } : {}),
-        ...(docData.learningCalibration ? { learningCalibration: docData.learningCalibration } : {}),
-        warnings: docData.warnings ?? [],
-      };
-      return fullProfile;
-    })
-  );
-
-  // Sync local IndexedDB cache to match authoritative Firestore snapshot
   try {
-    const cloudMkhs = new Set(hydrated.map((p) => p.mkh));
-    await Promise.all([
-      ...hydrated.map((p) => saveLocalProfile(p)),
-      ...localCache.filter((p) => !cloudMkhs.has(p.mkh)).map((p) => deleteLocalProfile(p.mkh)),
-    ]);
-  } catch {
-    // Ignore local IndexedDB cache sync errors
-  }
+    const snap = await getDocs(query(collection(db, 'customerProfiles'), limit(500)));
+    const snapDocs = snap.docs.map((d) => d.data() as CloudCustomerProfileDoc);
+    const localByMkh = new Map(localCache.map((p) => [p.mkh, p]));
 
-  return hydrated.sort((a, b) => a.mkh.localeCompare(b.mkh, 'vi'));
+    const hydrated: CustomerProfile[] = await Promise.all(
+      snapDocs.map(async (docData) => {
+        const cloudUpdatedIso = timestampToIso(docData.updatedAt, docData.learnedAt);
+        const cached = localByMkh.get(docData.mkh);
+        const canReuseCachedPayload =
+          cached &&
+          cached.updatedAt === cloudUpdatedIso &&
+          cached.learnedAt === docData.learnedAt &&
+          (docData.chunkCount === 0 || Boolean(cached.templateWorkbookBase64));
+
+        const payload = canReuseCachedPayload
+          ? {
+              templateWorkbookBase64: cached.templateWorkbookBase64,
+              selfTestSnapshots: cached.selfTestSnapshots ?? [],
+            }
+          : await decompressProfileChunks(docData.profileId, docData.chunkCount ?? 0);
+
+        const fullProfile: CustomerProfile = {
+          mkh: docData.mkh,
+          customerName: docData.customerName,
+          learnedAt: docData.learnedAt,
+          updatedAt: cloudUpdatedIso,
+          sourceFileName: docData.sourceFileName,
+          dataBiSheetName: docData.dataBiSheetName,
+          bkSheetName: docData.bkSheetName,
+          dataBiHeaderRow: docData.dataBiHeaderRow,
+          dataBiStartRow: docData.dataBiStartRow,
+          rawHeaders: docData.rawHeaders ?? [],
+          mkhColIndex: docData.mkhColIndex,
+          nameColIndex: docData.nameColIndex,
+          splitRule: docData.splitRule,
+          formulaColumns: docData.formulaColumns ?? [],
+          referenceSheetNames: docData.referenceSheetNames ?? [],
+          bkMeta: docData.bkMeta,
+          templateWorkbookBase64: payload.templateWorkbookBase64,
+          rawRowCountInLearnedFile: docData.rawRowCountInLearnedFile ?? 0,
+          selfTestSnapshots: payload.selfTestSnapshots,
+          ...(docData.calcConfig ? { calcConfig: docData.calcConfig } : {}),
+          ...(docData.learningCalibration ? { learningCalibration: docData.learningCalibration } : {}),
+          warnings: docData.warnings ?? [],
+        };
+        return fullProfile;
+      })
+    );
+
+    try {
+      const cloudMkhs = new Set(hydrated.map((p) => p.mkh));
+      await Promise.all([
+        ...hydrated.map((p) => saveLocalProfile(p)),
+        ...localCache.filter((p) => !cloudMkhs.has(p.mkh)).map((p) => deleteLocalProfile(p.mkh)),
+      ]);
+    } catch {
+      // Ignore local IndexedDB cache sync errors
+    }
+
+    return hydrated.sort((a, b) => a.mkh.localeCompare(b.mkh, 'vi'));
+  } catch (error) {
+    triggerLocalFallback(error, OperationType.LIST, path);
+    return localCache;
+  }
 }
 
 export async function saveProfileCloud(profile: CustomerProfile): Promise<void> {
+  if (shouldUseLocalOnly()) {
+    await saveLocalProfile(profile);
+    return;
+  }
+
   const { uid, email } = requireAuthIdentity();
   const profileId = mkhToProfileId(profile.mkh);
   const profilePath = `customerProfiles/${profileId}`;
   const profileRef = doc(db, 'customerProfiles', profileId);
 
-  const chunks = await compressProfilePayload(
-    profile.templateWorkbookBase64,
-    profile.selfTestSnapshots
-  );
-  const base = buildSanitizedProfileBase(profile, profileId, chunks.length, uid, email);
-
-  let existingSnap;
   try {
-    existingSnap = await getDoc(profileRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, profilePath);
-  }
+    const chunks = await compressProfilePayload(
+      profile.templateWorkbookBase64,
+      profile.selfTestSnapshots
+    );
+    const base = buildSanitizedProfileBase(profile, profileId, chunks.length, uid, email);
 
-  let oldChunkDocs: { ref: ReturnType<typeof doc> }[] = [];
-  if (existingSnap.exists()) {
-    try {
+    const existingSnap = await getDoc(profileRef);
+    let oldChunkDocs: { ref: ReturnType<typeof doc> }[] = [];
+    if (existingSnap.exists()) {
       const oldSnap = await getDocs(
         query(collection(db, 'customerProfiles', profileId, 'chunks'), limit(120))
       );
       oldChunkDocs = oldSnap.docs.map((d) => ({ ref: d.ref }));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, `${profilePath}/chunks`);
     }
-  }
 
-  const batch = writeBatch(db);
-  const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const batch = writeBatch(db);
+    const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
-  if (!existingSnap.exists()) {
-    const createPayload: Record<string, unknown> = {
-      profileId: base.profileId,
-      mkh: base.mkh,
-      customerName: base.customerName,
-      learnedAt: base.learnedAt,
-      sourceFileName: base.sourceFileName,
-      dataBiSheetName: base.dataBiSheetName,
-      bkSheetName: base.bkSheetName,
-      dataBiHeaderRow: base.dataBiHeaderRow,
-      dataBiStartRow: base.dataBiStartRow,
-      rawHeaders: base.rawHeaders,
-      mkhColIndex: base.mkhColIndex,
-      nameColIndex: base.nameColIndex,
-      splitRule: base.splitRule,
-      formulaColumns: base.formulaColumns,
-      referenceSheetNames: base.referenceSheetNames,
-      bkMeta: base.bkMeta,
-      rawRowCountInLearnedFile: base.rawRowCountInLearnedFile,
-      warnings: base.warnings,
-      chunkCount: base.chunkCount,
-      payloadVersion: base.payloadVersion,
-      createdByUid: uid,
-      updatedByUid: uid,
-      ...(email ? { updatedByEmail: email } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      ...(base.sanitizedCalcConfig ? { calcConfig: base.sanitizedCalcConfig } : {}),
-      ...(base.sanitizedCalibration ? { learningCalibration: base.sanitizedCalibration } : {}),
-    };
-    batch.set(profileRef, createPayload);
-  } else {
-    const updatePayload: Record<string, unknown> = {
-      customerName: base.customerName,
-      learnedAt: base.learnedAt,
-      sourceFileName: base.sourceFileName,
-      dataBiSheetName: base.dataBiSheetName,
-      bkSheetName: base.bkSheetName,
-      dataBiHeaderRow: base.dataBiHeaderRow,
-      dataBiStartRow: base.dataBiStartRow,
-      rawHeaders: base.rawHeaders,
-      mkhColIndex: base.mkhColIndex,
-      nameColIndex: base.nameColIndex,
-      splitRule: base.splitRule,
-      formulaColumns: base.formulaColumns,
-      referenceSheetNames: base.referenceSheetNames,
-      bkMeta: base.bkMeta,
-      rawRowCountInLearnedFile: base.rawRowCountInLearnedFile,
-      warnings: base.warnings,
-      chunkCount: base.chunkCount,
-      payloadVersion: base.payloadVersion,
-      updatedByUid: uid,
-      ...(email ? { updatedByEmail: email } : {}),
-      updatedAt: serverTimestamp(),
-      calcConfig: base.sanitizedCalcConfig ?? deleteField(),
-      learningCalibration: base.sanitizedCalibration ?? deleteField(),
-    };
-    batch.update(profileRef, updatePayload);
-    for (const oldDoc of oldChunkDocs) {
-      batch.delete(oldDoc.ref);
+    if (!existingSnap.exists()) {
+      const createPayload: Record<string, unknown> = {
+        profileId: base.profileId,
+        mkh: base.mkh,
+        customerName: base.customerName,
+        learnedAt: base.learnedAt,
+        sourceFileName: base.sourceFileName,
+        dataBiSheetName: base.dataBiSheetName,
+        bkSheetName: base.bkSheetName,
+        dataBiHeaderRow: base.dataBiHeaderRow,
+        dataBiStartRow: base.dataBiStartRow,
+        rawHeaders: base.rawHeaders,
+        mkhColIndex: base.mkhColIndex,
+        nameColIndex: base.nameColIndex,
+        splitRule: base.splitRule,
+        formulaColumns: base.formulaColumns,
+        referenceSheetNames: base.referenceSheetNames,
+        bkMeta: base.bkMeta,
+        rawRowCountInLearnedFile: base.rawRowCountInLearnedFile,
+        warnings: base.warnings,
+        chunkCount: base.chunkCount,
+        payloadVersion: base.payloadVersion,
+        createdByUid: uid,
+        updatedByUid: uid,
+        ...(email ? { updatedByEmail: email } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        ...(base.sanitizedCalcConfig ? { calcConfig: base.sanitizedCalcConfig } : {}),
+        ...(base.sanitizedCalibration ? { learningCalibration: base.sanitizedCalibration } : {}),
+      };
+      batch.set(profileRef, createPayload);
+    } else {
+      const updatePayload: Record<string, unknown> = {
+        customerName: base.customerName,
+        learnedAt: base.learnedAt,
+        sourceFileName: base.sourceFileName,
+        dataBiSheetName: base.dataBiSheetName,
+        bkSheetName: base.bkSheetName,
+        dataBiHeaderRow: base.dataBiHeaderRow,
+        dataBiStartRow: base.dataBiStartRow,
+        rawHeaders: base.rawHeaders,
+        mkhColIndex: base.mkhColIndex,
+        nameColIndex: base.nameColIndex,
+        splitRule: base.splitRule,
+        formulaColumns: base.formulaColumns,
+        referenceSheetNames: base.referenceSheetNames,
+        bkMeta: base.bkMeta,
+        rawRowCountInLearnedFile: base.rawRowCountInLearnedFile,
+        warnings: base.warnings,
+        chunkCount: base.chunkCount,
+        payloadVersion: base.payloadVersion,
+        updatedByUid: uid,
+        ...(email ? { updatedByEmail: email } : {}),
+        updatedAt: serverTimestamp(),
+        calcConfig: base.sanitizedCalcConfig ?? deleteField(),
+        learningCalibration: base.sanitizedCalibration ?? deleteField(),
+      };
+      batch.update(profileRef, updatePayload);
+      for (const oldDoc of oldChunkDocs) {
+        batch.delete(oldDoc.ref);
+      }
     }
-  }
 
-  chunks.forEach((chunkData, index) => {
-    const chunkId = `c_${nonce}_${index}`;
-    const chunkRef = doc(db, 'customerProfiles', profileId, 'chunks', chunkId);
-    batch.set(chunkRef, {
-      profileId,
-      index,
-      data: chunkData,
-      createdByUid: uid,
-      createdAt: serverTimestamp(),
+    chunks.forEach((chunkData, index) => {
+      const chunkId = `c_${nonce}_${index}`;
+      const chunkRef = doc(db, 'customerProfiles', profileId, 'chunks', chunkId);
+      batch.set(chunkRef, {
+        profileId,
+        index,
+        data: chunkData,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+      });
     });
-  });
 
-  try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, profilePath);
+    triggerLocalFallback(error, OperationType.WRITE, profilePath);
   }
 
   try {
@@ -538,11 +639,16 @@ export async function renameProfileCloud(
   mkh: string,
   newName: string
 ): Promise<CustomerProfile | null> {
+  const trimmedName = newName.trim().slice(0, 250);
+  if (!trimmedName) return null;
+
+  if (shouldUseLocalOnly()) {
+    return renameLocalProfile(mkh, trimmedName);
+  }
+
   const { uid, email } = requireAuthIdentity();
   const profileId = mkhToProfileId(mkh);
   const profilePath = `customerProfiles/${profileId}`;
-  const trimmedName = newName.trim().slice(0, 250);
-  if (!trimmedName) return null;
 
   try {
     await updateDoc(doc(db, 'customerProfiles', profileId), {
@@ -552,28 +658,22 @@ export async function renameProfileCloud(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+    triggerLocalFallback(error, OperationType.UPDATE, profilePath);
   }
 
   try {
-    const localList = await getLocalProfiles();
-    const existing = localList.find((p) => p.mkh === mkh);
-    if (existing) {
-      const updated: CustomerProfile = {
-        ...existing,
-        customerName: trimmedName,
-        updatedAt: new Date().toISOString(),
-      };
-      await saveLocalProfile(updated);
-      return updated;
-    }
+    return await renameLocalProfile(mkh, trimmedName);
   } catch {
-    // ignore local cache update errors
+    return null;
   }
-  return null;
 }
 
 export async function deleteProfileCloud(mkh: string): Promise<void> {
+  if (shouldUseLocalOnly()) {
+    await deleteLocalProfile(mkh);
+    return;
+  }
+
   requireAuthIdentity();
   const profileId = mkhToProfileId(mkh);
   const profilePath = `customerProfiles/${profileId}`;
@@ -589,7 +689,7 @@ export async function deleteProfileCloud(mkh: string): Promise<void> {
     batch.delete(doc(db, 'customerProfiles', profileId));
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, profilePath);
+    triggerLocalFallback(error, OperationType.DELETE, profilePath);
   }
 
   try {
@@ -606,10 +706,6 @@ export async function updateProfileCalibrationCloud(
     warnings: string[];
   }
 ): Promise<void> {
-  const { uid, email } = requireAuthIdentity();
-  const profileId = mkhToProfileId(mkh);
-  const profilePath = `customerProfiles/${profileId}`;
-
   const sanitizedCalibration = stripUndefined({
     ...params.learningCalibration,
     sampleMismatches: (params.learningCalibration.sampleMismatches ?? []).slice(0, 25),
@@ -618,16 +714,21 @@ export async function updateProfileCalibrationCloud(
     .slice(0, 100)
     .map((w) => String(w ?? ''));
 
-  try {
-    await updateDoc(doc(db, 'customerProfiles', profileId), {
-      learningCalibration: sanitizedCalibration,
-      warnings: sanitizedWarnings,
-      updatedByUid: uid,
-      ...(email ? { updatedByEmail: email } : {}),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  if (!shouldUseLocalOnly()) {
+    const { uid, email } = requireAuthIdentity();
+    const profileId = mkhToProfileId(mkh);
+    const profilePath = `customerProfiles/${profileId}`;
+    try {
+      await updateDoc(doc(db, 'customerProfiles', profileId), {
+        learningCalibration: sanitizedCalibration,
+        warnings: sanitizedWarnings,
+        updatedByUid: uid,
+        ...(email ? { updatedByEmail: email } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      triggerLocalFallback(error, OperationType.UPDATE, profilePath);
+    }
   }
 
   try {
@@ -678,6 +779,10 @@ function buildSanitizedErrorLog(entry: ErrorLogEntry, logId: string, uid: string
 }
 
 export async function getAllErrorLogsCloud(): Promise<ErrorLogEntry[]> {
+  if (shouldUseLocalOnly()) {
+    return getLocalErrorLogs();
+  }
+
   const path = 'errorLogs';
   let loaded: ErrorLogEntry[] = [];
   try {
@@ -698,10 +803,10 @@ export async function getAllErrorLogsCloud(): Promise<ErrorLogEntry[]> {
       };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    triggerLocalFallback(error, OperationType.LIST, path);
+    return getLocalErrorLogs();
   }
 
-  // Keep local IndexedDB log cache synchronized
   try {
     const localLogs = await getLocalErrorLogs();
     const cloudIds = new Set(loaded.map((l) => l.id));
@@ -717,8 +822,13 @@ export async function getAllErrorLogsCloud(): Promise<ErrorLogEntry[]> {
 }
 
 export async function saveErrorLogCloud(entry: ErrorLogEntry): Promise<void> {
-  const { uid, email } = requireAuthIdentity();
   const logId = sanitizeLogId(entry.id);
+  if (shouldUseLocalOnly()) {
+    await saveLocalErrorLog({ ...entry, id: logId });
+    return;
+  }
+
+  const { uid, email } = requireAuthIdentity();
   const logPath = `errorLogs/${logId}`;
   const logRef = doc(db, 'errorLogs', logId);
   const sanitized = buildSanitizedErrorLog(entry, logId, uid, email);
@@ -741,7 +851,7 @@ export async function saveErrorLogCloud(entry: ErrorLogEntry): Promise<void> {
     }
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, logPath);
+    triggerLocalFallback(error, OperationType.WRITE, logPath);
   }
 
   try {
@@ -755,9 +865,16 @@ export async function saveErrorLogsBatchCloud(
   entries: ErrorLogEntry[]
 ): Promise<{ addedCount: number; skippedDuplicates: number }> {
   if (entries.length === 0) return { addedCount: 0, skippedDuplicates: 0 };
-  const { uid, email } = requireAuthIdentity();
+  if (shouldUseLocalOnly()) {
+    return saveLocalErrorLogsBatch(entries);
+  }
 
+  const { uid, email } = requireAuthIdentity();
   const existing = await getAllErrorLogsCloud();
+  if (shouldUseLocalOnly()) {
+    return saveLocalErrorLogsBatch(entries);
+  }
+
   const existingKeys = new Set(
     existing.map(
       (e) =>
@@ -802,7 +919,8 @@ export async function saveErrorLogsBatchCloud(
       await batch.commit();
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'errorLogs');
+    triggerLocalFallback(error, OperationType.WRITE, 'errorLogs');
+    return saveLocalErrorLogsBatch(entries);
   }
 
   try {
@@ -815,13 +933,18 @@ export async function saveErrorLogsBatchCloud(
 }
 
 export async function deleteErrorLogCloud(id: string): Promise<void> {
+  if (shouldUseLocalOnly()) {
+    await deleteLocalErrorLog(id);
+    return;
+  }
+
   requireAuthIdentity();
   const logId = sanitizeLogId(id);
   const logPath = `errorLogs/${logId}`;
   try {
     await deleteDoc(doc(db, 'errorLogs', logId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, logPath);
+    triggerLocalFallback(error, OperationType.DELETE, logPath);
   }
 
   try {
@@ -834,6 +957,11 @@ export async function deleteErrorLogCloud(id: string): Promise<void> {
 export async function ensureDefaultGlobalRulesCloud(
   existingLogs?: ErrorLogEntry[]
 ): Promise<void> {
+  if (shouldUseLocalOnly()) {
+    await ensureDefaultGlobalRulesLocal();
+    return;
+  }
+
   let needDashZero = true;
   let needMaxRows = true;
 
@@ -849,8 +977,12 @@ export async function ensureDefaultGlobalRulesCloud(
   if (!needDashZero && !needMaxRows) return;
 
   const logs = existingLogs ?? (await getAllErrorLogsCloud());
-  const existingIds = new Set(logs.map((l) => l.id));
+  if (shouldUseLocalOnly()) {
+    await ensureDefaultGlobalRulesLocal();
+    return;
+  }
 
+  const existingIds = new Set(logs.map((l) => l.id));
   const nowIso = new Date().toISOString();
   const entriesToSeed: ErrorLogEntry[] = [];
 
@@ -890,13 +1022,15 @@ export async function ensureDefaultGlobalRulesCloud(
     await saveErrorLogsBatchCloud(entriesToSeed);
   }
 
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(GLOBAL_DASH_ZERO_SEEDED_KEY, '1');
-      localStorage.setItem(GLOBAL_MAX_ROWS_SEEDED_KEY, '1');
+  if (!shouldUseLocalOnly()) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(GLOBAL_DASH_ZERO_SEEDED_KEY, '1');
+        localStorage.setItem(GLOBAL_MAX_ROWS_SEEDED_KEY, '1');
+      }
+    } catch {
+      // ignore storage access issues
     }
-  } catch {
-    // ignore storage access issues
   }
 }
 
@@ -949,6 +1083,10 @@ function buildSanitizedConfirmedRule(
 }
 
 export async function getAllConfirmedRulesCloud(): Promise<ConfirmedDiscrepancyRule[]> {
+  if (shouldUseLocalOnly()) {
+    return getLocalConfirmedRules();
+  }
+
   const path = 'confirmedDiscrepancyRules';
   let loaded: ConfirmedDiscrepancyRule[] = [];
   try {
@@ -972,8 +1110,23 @@ export async function getAllConfirmedRulesCloud(): Promise<ConfirmedDiscrepancyR
       };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    triggerLocalFallback(error, OperationType.LIST, path);
+    return getLocalConfirmedRules();
   }
+
+  try {
+    const localRules = await getLocalConfirmedRules();
+    const cloudIds = new Set(loaded.map((r) => r.id));
+    if (loaded.length > 0) {
+      await saveLocalConfirmedRulesBatch(loaded);
+    }
+    await Promise.all(
+      localRules.filter((r) => !cloudIds.has(r.id)).map((r) => deleteLocalConfirmedRule(r.id))
+    );
+  } catch {
+    // ignore local cache sync errors
+  }
+
   return loaded.sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
 }
 
@@ -981,9 +1134,16 @@ export async function saveConfirmedRulesBatchCloud(
   rules: ConfirmedDiscrepancyRule[]
 ): Promise<{ addedCount: number; updatedCount: number }> {
   if (rules.length === 0) return { addedCount: 0, updatedCount: 0 };
-  const { uid, email } = requireAuthIdentity();
+  if (shouldUseLocalOnly()) {
+    return saveLocalConfirmedRulesBatch(rules);
+  }
 
+  const { uid, email } = requireAuthIdentity();
   const existing = await getAllConfirmedRulesCloud();
+  if (shouldUseLocalOnly()) {
+    return saveLocalConfirmedRulesBatch(rules);
+  }
+
   const existingById = new Map(existing.map((r) => [r.id, r]));
   const existingByKey = new Map(existing.map((r) => [r.ruleKey, r]));
 
@@ -1029,24 +1189,49 @@ export async function saveConfirmedRulesBatchCloud(
       await batch.commit();
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'confirmedDiscrepancyRules');
+    triggerLocalFallback(error, OperationType.WRITE, 'confirmedDiscrepancyRules');
+    return saveLocalConfirmedRulesBatch(rules);
+  }
+
+  try {
+    await saveLocalConfirmedRulesBatch(items.map(([, entry]) => entry.rule));
+  } catch {
+    // ignore local cache error
   }
 
   return { addedCount, updatedCount };
 }
 
 export async function deleteConfirmedRuleCloud(ruleId: string): Promise<void> {
+  if (shouldUseLocalOnly()) {
+    await deleteLocalConfirmedRule(ruleId);
+    return;
+  }
+
   requireAuthIdentity();
   const cleanId = sanitizeConfirmedRuleId(ruleId);
   const path = `confirmedDiscrepancyRules/${cleanId}`;
   try {
     await deleteDoc(doc(db, 'confirmedDiscrepancyRules', cleanId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    triggerLocalFallback(error, OperationType.DELETE, path);
+  }
+
+  try {
+    await deleteLocalConfirmedRule(ruleId);
+    if (cleanId !== ruleId) {
+      await deleteLocalConfirmedRule(cleanId);
+    }
+  } catch {
+    // ignore local cache error
   }
 }
 
 export async function exportFullBackupCloud(): Promise<BackupPayload> {
+  if (shouldUseLocalOnly()) {
+    return exportFullBackupLocal();
+  }
+
   const [profiles, errorLogs, confirmedRules] = await Promise.all([
     getAllProfilesCloud(),
     getAllErrorLogsCloud(),
@@ -1065,7 +1250,15 @@ export async function importFullBackupCloud(
   payload: Partial<BackupPayload>,
   overwriteExisting: boolean
 ): Promise<{ importedProfiles: number; importedLogs: number }> {
+  if (shouldUseLocalOnly()) {
+    return importFullBackupLocal(payload, overwriteExisting);
+  }
+
   const existingProfiles = await getAllProfilesCloud();
+  if (shouldUseLocalOnly()) {
+    return importFullBackupLocal(payload, overwriteExisting);
+  }
+
   const existingMkhSet = new Set(existingProfiles.map((p) => p.mkh));
 
   const profilesToWrite = (payload.profiles ?? []).filter((p) => {
@@ -1105,6 +1298,10 @@ export async function syncLocalDataToCloudOnLogin(): Promise<{
   uploadedProfiles: number;
   uploadedLogs: number;
 }> {
+  if (shouldUseLocalOnly()) {
+    return { uploadedProfiles: 0, uploadedLogs: 0 };
+  }
+
   let alreadySynced = false;
   try {
     if (typeof localStorage !== 'undefined') {
@@ -1137,7 +1334,6 @@ export async function syncLocalDataToCloudOnLogin(): Promise<{
   let uploadedProfiles = 0;
   let uploadedLogs = 0;
 
-  // Read existing cloud profile metadata first (without downloading chunks)
   let cloudMkhSet = new Set<string>();
   try {
     const snap = await getDocs(query(collection(db, 'customerProfiles'), limit(500)));
@@ -1145,27 +1341,35 @@ export async function syncLocalDataToCloudOnLogin(): Promise<{
       snap.docs.map((d) => (d.data() as { mkh?: string }).mkh ?? '').filter(Boolean)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'customerProfiles');
+    triggerLocalFallback(error, OperationType.LIST, 'customerProfiles');
+    return { uploadedProfiles: 0, uploadedLogs: 0 };
   }
 
   for (const localProfile of localProfiles) {
     if (!localProfile?.mkh?.trim()) continue;
     if (cloudMkhSet.has(localProfile.mkh)) continue;
     await saveProfileCloud(localProfile);
+    if (shouldUseLocalOnly()) {
+      return { uploadedProfiles, uploadedLogs };
+    }
     uploadedProfiles++;
   }
 
-  if (localLogs.length > 0) {
+  if (localLogs.length > 0 && !shouldUseLocalOnly()) {
     const logRes = await saveErrorLogsBatchCloud(localLogs);
-    uploadedLogs = logRes.addedCount;
+    if (!shouldUseLocalOnly()) {
+      uploadedLogs = logRes.addedCount;
+    }
   }
 
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(INITIAL_SYNC_FLAG_KEY, '1');
+  if (!shouldUseLocalOnly()) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(INITIAL_SYNC_FLAG_KEY, '1');
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
 
   return { uploadedProfiles, uploadedLogs };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -11,6 +12,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  RefreshCw,
   Users,
   X,
 } from 'lucide-react';
@@ -25,7 +27,11 @@ import {
   getAllConfirmedRulesCloud,
   getAllErrorLogsCloud,
   getAllProfilesCloud,
+  getCloudFallbackStatus,
+  resetCloudFallbackStatus,
+  subscribeCloudFallback,
   syncLocalDataToCloudOnLogin,
+  type CloudSyncFallbackStatus,
 } from './storage/cloudStorage';
 import { useAuth } from './contexts/AuthContext';
 import { DashboardOverviewView } from './components/DashboardOverviewView';
@@ -39,7 +45,14 @@ import { TeamMembersModal } from './components/TeamMembersModal';
 type WorkspaceTab = 'overview' | 'export' | 'learn' | 'profiles' | 'logs';
 
 export default function App() {
-  const { accessState, isAdmin, user, signOutUser } = useAuth();
+  const {
+    accessState,
+    isAdmin,
+    isLocalFallbackMode,
+    user,
+    signOutUser,
+    exitLocalFallbackMode,
+  } = useAuth();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [profiles, setProfiles] = useState<CustomerProfile[]>([]);
   const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
@@ -49,7 +62,11 @@ export default function App() {
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isTeamOpen, setIsTeamOpen] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
-  const [fatalBoundaryError, setFatalBoundaryError] = useState<Error | null>(null);
+  const [fallbackStatus, setFallbackStatus] = useState<CloudSyncFallbackStatus>(() =>
+    getCloudFallbackStatus()
+  );
+  const [fallbackDismissed, setFallbackDismissed] = useState(false);
+  const [retryingCloud, setRetryingCloud] = useState(false);
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -57,8 +74,17 @@ export default function App() {
   const [overviewRawSession, setOverviewRawSession] =
     useState<OverviewRawAnalyticsSession | null>(null);
 
+  useEffect(() => {
+    return subscribeCloudFallback((nextStatus) => {
+      setFallbackStatus(nextStatus);
+      if (nextStatus.active) {
+        setFallbackDismissed(false);
+      }
+    });
+  }, []);
+
   const loadAllData = useCallback(async () => {
-    if (accessState !== 'authorized') return;
+    if (accessState !== 'authorized' && !isLocalFallbackMode) return;
     try {
       if (!initialLoaded) {
         const syncRes = await syncLocalDataToCloudOnLogin();
@@ -84,32 +110,29 @@ export default function App() {
       }
       setInitialLoaded(true);
     } catch (err) {
-      if (err instanceof Error) {
-        try {
-          const parsed = JSON.parse(err.message) as { operationType?: string; error?: string };
-          if (parsed && typeof parsed.operationType === 'string' && typeof parsed.error === 'string') {
-            setFatalBoundaryError(err);
-            return;
-          }
-        } catch {
-          // non-Firestore error
-        }
-      }
       setDbError(
         err instanceof Error ? err.message : 'Không thể đồng bộ dữ liệu từ Firebase Firestore.'
       );
       setInitialLoaded(true);
     }
-  }, [accessState, initialLoaded]);
+  }, [accessState, isLocalFallbackMode, initialLoaded]);
 
   useEffect(() => {
-    if (accessState === 'authorized') {
+    if (accessState === 'authorized' || isLocalFallbackMode) {
       void loadAllData();
     }
-  }, [accessState, loadAllData]);
+  }, [accessState, isLocalFallbackMode, loadAllData]);
 
-  if (fatalBoundaryError) {
-    throw fatalBoundaryError;
+  async function handleRetryFirebase() {
+    setRetryingCloud(true);
+    setFallbackDismissed(false);
+    try {
+      resetCloudFallbackStatus();
+      await exitLocalFallbackMode();
+      await loadAllData();
+    } finally {
+      setRetryingCloud(false);
+    }
   }
 
   function handleNavigate(tab: WorkspaceTab) {
@@ -346,15 +369,19 @@ export default function App() {
             {!isCompact && (
               <div className="min-w-0">
                 <div className="truncate text-[11px] font-medium text-[#004A70]">
-                  {user?.email ?? ''}
+                  {user?.email ?? 'Chưa đăng nhập Google'}
                 </div>
-                <div className="text-[10px] text-[#64748B]">Đồng bộ nhóm qua Firebase</div>
+                <div className="text-[10px] text-[#64748B]">
+                  {fallbackStatus.active || isLocalFallbackMode
+                    ? 'Đang lưu cục bộ (trình duyệt)'
+                    : 'Đồng bộ nhóm qua Firebase'}
+                </div>
               </div>
             )}
             <button
               type="button"
               onClick={() => void signOutUser()}
-              title="Đăng xuất"
+              title={user ? 'Đăng xuất' : 'Quay lại màn hình đăng nhập'}
               aria-label="Đăng xuất tài khoản Google"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E5ECF2] text-[#64748B] hover:bg-[#EDF4F8] hover:text-[#004A70] transition-colors"
             >
@@ -435,6 +462,52 @@ export default function App() {
               >
                 <X className="h-4 w-4" />
               </button>
+            </div>
+          )}
+
+          {(fallbackStatus.active || isLocalFallbackMode) && !fallbackDismissed && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FED7AA] bg-[#FFF4ED] px-4 py-3 text-xs sm:text-sm text-[#9A3412]">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F26522]" />
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#9A3412]">
+                    Đang chạy ở chế độ dữ liệu cục bộ
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#9A3412]/90">
+                    {fallbackStatus.message ??
+                      'Dữ liệu đang được đọc và lưu trực tiếp trên trình duyệt (IndexedDB).'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {user ? (
+                  <button
+                    type="button"
+                    disabled={retryingCloud}
+                    onClick={() => void handleRetryFirebase()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#F26522]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#004A70] hover:bg-[#EDF4F8] disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${retryingCloud ? 'animate-spin' : ''}`} />
+                    {retryingCloud ? 'Đang thử lại...' : 'Thử kết nối lại Firebase'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#F26522]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#004A70] hover:bg-[#EDF4F8] transition-colors whitespace-nowrap"
+                  >
+                    Đăng nhập Firebase
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFallbackDismissed(true)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/70"
+                  aria-label="Ẩn cảnh báo chế độ cục bộ"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
 

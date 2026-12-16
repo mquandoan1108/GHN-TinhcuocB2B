@@ -3,9 +3,19 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'minhquantyt1108@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'doanminhquan1108@gmail.com',
+  'minhquantyt1108@gmail.com',
+] as const;
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = BOOTSTRAPPED_ADMIN_EMAILS[0];
 export const ALLOWED_EMAIL_MAX_LENGTH = 128;
 export const ALLOWED_EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+
+export function isBootstrappedAdminEmail(email?: string | null): boolean {
+  const normalized = (email ?? '').trim().toLowerCase();
+  return (BOOTSTRAPPED_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -39,12 +49,14 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+export type FirestoreFailureKind = 'permission' | 'quota' | 'offline' | 'error';
+
+export function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -61,8 +73,51 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+}
+
+export function classifyFirestoreFailure(error: unknown): FirestoreFailureKind {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  const code = ((error as { code?: string })?.code ?? '').toLowerCase();
+  if (
+    code.includes('permission-denied') ||
+    msg.includes('insufficient permissions') ||
+    msg.includes('permission_denied')
+  ) {
+    return 'permission';
+  }
+  if (code.includes('resource-exhausted') || msg.includes('quota exceeded')) {
+    return 'quota';
+  }
+  if (
+    code.includes('unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch')
+  ) {
+    return 'offline';
+  }
+  return 'error';
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function logFirestoreFallback(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): { kind: FirestoreFailureKind; info: FirestoreErrorInfo } {
+  const info = buildFirestoreErrorInfo(error, operationType, path);
+  const kind = classifyFirestoreFailure(error);
+  console.warn('Firestore Fallback: ', JSON.stringify(info));
+  return { kind, info };
 }
 
 async function testConnection() {

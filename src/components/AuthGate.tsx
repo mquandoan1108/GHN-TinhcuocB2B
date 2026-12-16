@@ -1,19 +1,25 @@
 import type { ReactNode } from 'react';
-import { Loader2, LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
+import { HardDrive, Loader2, LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
+import { BOOTSTRAPPED_ADMIN_EMAILS } from '../firebase';
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const {
     authReady,
     user,
     accessState,
+    isLocalFallbackMode,
     authError,
     signingIn,
     signInWithGoogle,
     signOutUser,
     recheckAccess,
+    enterLocalFallbackMode,
   } = useAuth();
+
+  if (isLocalFallbackMode) {
+    return <>{children}</>;
+  }
 
   if (!authReady || accessState === 'loading' || accessState === 'checking') {
     return (
@@ -92,8 +98,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <span>{signingIn ? 'Đang mở cửa sổ Google...' : 'Đăng nhập bằng Google'}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => enterLocalFallbackMode()}
+            className="mt-2.5 flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#D2DDE6] bg-white px-4 py-2 text-xs font-semibold text-[#004A70] hover:bg-[#EDF4F8] transition-colors"
+          >
+            <HardDrive className="h-3.5 w-3.5 text-[#F26522]" />
+            <span>Dùng dữ liệu cục bộ trên trình duyệt</span>
+          </button>
+
           <p className="mt-4 text-center text-xs text-[#64748B]">
-            Chỉ thành viên được cấp quyền trong danh sách nhóm mới có thể xem và chỉnh sửa dữ liệu.
+            Chỉ thành viên được cấp quyền trong danh sách nhóm mới có thể đồng bộ kho Firebase chung.
           </p>
         </div>
       </div>
@@ -126,7 +141,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
           </div>
 
           <p className="mt-3 text-xs leading-relaxed text-[#64748B]">
-            Vui lòng gửi email trên cho quản trị viên (<span className="font-mono text-[#004A70]">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) để được thêm vào danh sách thành viên. Sau khi được cấp quyền, nhấn Kiểm tra lại.
+            Vui lòng gửi email trên cho quản trị viên (
+            <span className="font-mono text-[#004A70]">{BOOTSTRAPPED_ADMIN_EMAILS.join(' / ')}</span>
+            ) để được thêm vào danh sách thành viên. Sau khi được cấp quyền, nhấn Kiểm tra lại.
           </p>
 
           {authError && (
@@ -153,6 +170,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
               Đổi tài khoản
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              enterLocalFallbackMode(
+                'Tài khoản chưa được cấp quyền trên kho Firebase nhóm. Đang dùng tạm dữ liệu cục bộ trên trình duyệt.'
+              )
+            }
+            className="mt-2.5 flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF4ED] px-4 py-2 text-xs font-semibold text-[#9A3412] hover:bg-[#FFEDD5] transition-colors"
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            <span>Tiếp tục làm việc bằng dữ liệu cục bộ trên máy</span>
+          </button>
         </div>
       </div>
     );
